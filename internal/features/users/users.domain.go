@@ -1,0 +1,109 @@
+// Package users mengelola akun pengguna (dokter, admin RS, superadmin) dan daftar peran.
+// Dipakai dua pintu dengan aturan yang sama: /admin/users (admin di RS-nya sendiri) dan /platform/hospitals/:id/users
+// (superadmin, RS mana pun); karena itu service menerima client_id sasaran.
+package users
+
+import (
+	"context"
+	"regexp"
+	"time"
+
+	"github.com/google/uuid"
+
+	"medvoice-server/internal/pkg/apperror"
+	"medvoice-server/internal/pkg/auditlog"
+	"medvoice-server/internal/pkg/database"
+	"medvoice-server/internal/pkg/identity"
+)
+
+var (
+	emailRe    = regexp.MustCompile(`^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$`)
+	nipRe      = regexp.MustCompile(`^[A-Za-z0-9._-]{3,40}$`)
+	usernameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{3,60}$`)
+)
+
+// Role adalah baris tabel account.role.
+type Role struct {
+	Code        string `json:"code"`
+	Label       string `json:"label"`
+	Scope       string `json:"scope" enums:"hospital,platform"`
+	Rank        int    `json:"rank"`
+	Description string `json:"description"`
+}
+
+// Me adalah profil pengguna beserta konteks RS-nya (halaman profil).
+type Me struct {
+	identity.Account
+	ClientName  string
+	RoleLabel   string
+	ConsentText string
+}
+
+type Repository interface {
+	// FindForLogin mencari akun aktif di RS aktif menurut email/NIP/username (paling banyak 2, untuk mendeteksi identitas ganda).
+	FindForLogin(ctx context.Context, ident, clientName string) ([]identity.Account, error)
+	Get(ctx context.Context, id uuid.UUID) (identity.Account, error)
+	GetInClient(ctx context.Context, clientID, id uuid.UUID) (identity.Account, error)
+	List(ctx context.Context, clientID uuid.UUID) ([]identity.Account, error)
+	// Create mengisi ID dan CreatedAt. db boleh transaksi pemanggil (pembuatan RS + admin pertamanya).
+	Create(ctx context.Context, db database.DBTX, a *identity.Account) error
+	Update(ctx context.Context, a identity.Account) error
+	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error
+	RecordLogin(ctx context.Context, id uuid.UUID, at time.Time) error
+	// CountActive menghitung pengguna aktif berperan role di RS, tanpa exclude.
+	CountActive(ctx context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error)
+	// RolesFor: peran yang sah untuk client ini menurut cakupannya, urut dari terendah.
+	RolesFor(ctx context.Context, clientID uuid.UUID) ([]Role, error)
+	RoleCatalog(ctx context.Context) ([]Role, error)
+	Me(ctx context.Context, id uuid.UUID) (Me, error)
+	// HospitalExists: RS (bukan client platform) dengan id ini ada.
+	HospitalExists(ctx context.Context, id uuid.UUID) (bool, error)
+	// UpsertSimrsUser membuat/memperbarui akun dokter yang dirujuk kunci API lewat kode SIMRS-nya (tanpa kata sandi).
+	UpsertSimrsUser(ctx context.Context, clientID uuid.UUID, simrsUserID, displayName string) (uuid.UUID, error)
+}
+
+// Limiter membatasi percobaan ganti kata sandi.
+type Limiter interface {
+	Allow(key string, max int) bool
+}
+
+type Service interface {
+	List(ctx context.Context, clientID, me uuid.UUID, q string) (ListResponse, error)
+	Create(ctx context.Context, by auditlog.Actor, clientID uuid.UUID, req CreateRequest) (CreatedResponse, error)
+	// CreateIn seperti Create tetapi pada transaksi pemanggil (dipakai tenant saat membuat RS beserta admin pertamanya).
+	CreateIn(ctx context.Context, db database.DBTX, by auditlog.Actor, clientID uuid.UUID, req CreateRequest) (CreatedResponse, error)
+	Update(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID, req UpdateRequest) error
+	ResetPassword(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID, req ResetRequest) (ResetResponse, error)
+	Me(ctx context.Context, userID uuid.UUID, scoped bool) (MeResponse, error)
+	ChangePassword(ctx context.Context, by auditlog.Actor, userID uuid.UUID, req ChangePasswordRequest) error
+	EnsureHospital(ctx context.Context, id uuid.UUID) error
+	RoleCatalog(ctx context.Context) ([]Role, error)
+
+	// Dipakai fitur auth (lewat interface di sisi auth).
+	FindForLogin(ctx context.Context, ident, clientName string) ([]identity.Account, error)
+	GetAccount(ctx context.Context, id uuid.UUID) (identity.Account, error)
+	RecordLoginSuccess(ctx context.Context, id uuid.UUID, at time.Time) error
+	// Dipakai fitur consult saat kunci API membuat sesi atas nama dokter SIMRS.
+	UpsertSimrsUser(ctx context.Context, clientID uuid.UUID, simrsUserID, displayName string) (uuid.UUID, error)
+}
+
+var (
+	ErrHospitalNotFound  = apperror.NotFound("HOSPITAL_NOT_FOUND", "rumah sakit tidak ditemukan")
+	ErrRoleInvalid       = apperror.Invalid("USER_ROLE_INVALID", "peran tidak sah untuk rumah sakit ini")
+	ErrEmailInvalid      = apperror.Invalid("USER_EMAIL_INVALID", "format email tidak valid")
+	ErrNIPInvalid        = apperror.Invalid("USER_NIP_INVALID", "format NIP tidak valid (3-40 karakter huruf/angka/._-)")
+	ErrIdentityRequired  = apperror.Invalid("USER_IDENTITY_REQUIRED", "isi email atau NIP untuk login")
+	ErrUsernameInvalid   = apperror.Invalid("USER_USERNAME_INVALID", "nama pengguna tidak valid (3-60 karakter huruf/angka/._-)")
+	ErrPasswordTooShort  = apperror.Invalid("USER_PASSWORD_TOO_SHORT", "kata sandi minimal 10 karakter")
+	ErrPasswordUnchanged = apperror.Invalid("USER_PASSWORD_UNCHANGED", "kata sandi baru harus berbeda")
+	ErrWrongPassword     = apperror.Invalid("USER_WRONG_PASSWORD", "kata sandi saat ini salah")
+	ErrEmailTaken        = apperror.Conflict("USER_EMAIL_TAKEN", "email sudah dipakai akun lain")
+	ErrNIPTaken          = apperror.Conflict("USER_NIP_TAKEN", "NIP sudah dipakai akun lain")
+	ErrUsernameTaken     = apperror.Conflict("USER_USERNAME_TAKEN", "nama pengguna sudah dipakai di rumah sakit ini")
+	ErrSimrsIDTaken      = apperror.Conflict("USER_SIMRS_ID_TAKEN", "ID SIMRS sudah dipakai di rumah sakit ini")
+	ErrCannotModifySelf  = apperror.Conflict("USER_CANNOT_MODIFY_SELF", "tidak dapat menonaktifkan atau mengubah peran akun sendiri")
+	ErrLastAdmin         = apperror.Conflict("USER_LAST_ADMIN", "harus tersisa minimal satu pengelola aktif")
+	ErrUseProfile        = apperror.Conflict("USER_USE_PROFILE", "kata sandi sendiri diganti lewat halaman profil")
+	ErrScopedToken       = apperror.Forbidden("USER_LOGIN_REQUIRED", "token widget tidak dapat mengganti kata sandi")
+	ErrRateLimited       = apperror.TooManyRequests("RATE_LIMITED", "terlalu banyak percobaan, coba lagi nanti")
+)
