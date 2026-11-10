@@ -52,8 +52,9 @@ type Repository interface {
 	RecordLogin(ctx context.Context, id uuid.UUID, at time.Time) error
 	// CountActive menghitung pengguna aktif berperan role di RS, tanpa exclude.
 	CountActive(ctx context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error)
-	// RolesFor: peran yang sah untuk client ini menurut cakupannya, urut dari terendah.
-	RolesFor(ctx context.Context, clientID uuid.UUID) ([]Role, error)
+	// RolesFor: peran yang sah untuk client ini menurut cakupannya, urut dari terendah. db boleh transaksi pemanggil
+	// (RS yang baru dibuat belum terlihat di luar transaksinya); nil = pool.
+	RolesFor(ctx context.Context, db database.DBTX, clientID uuid.UUID) ([]Role, error)
 	RoleCatalog(ctx context.Context) ([]Role, error)
 	Me(ctx context.Context, id uuid.UUID) (Me, error)
 	// HospitalExists: RS (bukan client platform) dengan id ini ada.

@@ -1,0 +1,109 @@
+package middleware
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+)
+
+type fakeAuth struct {
+	byKey   map[string]Principal
+	byToken map[string]Principal
+}
+
+func (f fakeAuth) Authenticate(_ context.Context, c Credentials) (Principal, error) {
+	if p, ok := f.byKey[c.APIKey]; ok && c.APIKey != "" {
+		return p, nil
+	}
+	if p, ok := f.byToken[c.BearerToken]; ok && c.BearerToken != "" {
+		return p, nil
+	}
+	return Principal{}, errors.New("tidak dikenal")
+}
+
+type fakeLimiter struct{ allow bool }
+
+func (f fakeLimiter) Allow(string, int) bool { return f.allow }
+func (f fakeLimiter) RetryAfter(string) time.Duration {
+	return 30 * time.Second
+}
+
+func newApp(a Authenticator, lim RateLimiter) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(RequestID())
+	g := r.Group("/api", Authenticate(a, NewOrigins(CORSConfig{Static: []string{"http://static.example"}}), lim))
+	g.GET("/any", func(c *gin.Context) { c.Status(200) })
+	g.GET("/user", RequireUser(), func(c *gin.Context) { c.Status(200) })
+	g.GET("/key", RequireAPIKey(), func(c *gin.Context) { c.Status(200) })
+	g.GET("/admin", RequireRole(RoleAdmin, RoleSuperadmin), func(c *gin.Context) { c.Status(200) })
+	return r
+}
+
+func do(r http.Handler, path string, hdr map[string]string) int {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func TestAuthenticateAndRoles(t *testing.T) {
+	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Role: RoleDoctor, AllowedOrigins: []string{"http://rs.example"}}
+	admin := doctor
+	admin.Role = RoleAdmin
+	widget := doctor
+	widget.Role, widget.SessionScope = RoleAdmin, uuid.New()
+	key := Principal{Kind: KindAPIKey, ClientID: doctor.ClientID}
+	r := newApp(fakeAuth{byKey: map[string]Principal{"mvk_1": key}, byToken: map[string]Principal{"tok-dokter": doctor, "tok-admin": admin, "tok-widget": widget}}, fakeLimiter{true})
+
+	assert.Equal(t, 401, do(r, "/api/any", nil), "tanpa kredensial")
+	assert.Equal(t, 401, do(r, "/api/any", map[string]string{"Authorization": "Bearer salah"}))
+	assert.Equal(t, 200, do(r, "/api/any", map[string]string{"X-API-Key": "mvk_1"}))
+	assert.Equal(t, 200, do(r, "/api/any", map[string]string{"Authorization": "Bearer tok-dokter"}))
+
+	assert.Equal(t, 403, do(r, "/api/user", map[string]string{"X-API-Key": "mvk_1"}), "kunci API bukan pengguna")
+	assert.Equal(t, 200, do(r, "/api/user", map[string]string{"Authorization": "Bearer tok-widget"}), "token widget tetap pengguna")
+	assert.Equal(t, 403, do(r, "/api/key", map[string]string{"Authorization": "Bearer tok-dokter"}))
+	assert.Equal(t, 200, do(r, "/api/key", map[string]string{"X-API-Key": "mvk_1"}))
+
+	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-dokter"}), "dokter bukan admin")
+	assert.Equal(t, 200, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-admin"}))
+	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-widget"}), "token widget tidak boleh ke halaman admin")
+	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"X-API-Key": "mvk_1"}))
+}
+
+func TestOriginEnforcedPerClient(t *testing.T) {
+	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Role: RoleDoctor, AllowedOrigins: []string{"http://rs.example"}}
+	r := newApp(fakeAuth{byToken: map[string]Principal{"tok": doctor}}, fakeLimiter{true})
+	h := map[string]string{"Authorization": "Bearer tok"}
+	assert.Equal(t, 200, do(r, "/api/any", h), "tanpa Origin (bukan browser)")
+	h["Origin"] = "http://rs.example"
+	assert.Equal(t, 200, do(r, "/api/any", h), "origin RS sendiri")
+	h["Origin"] = "http://static.example"
+	assert.Equal(t, 200, do(r, "/api/any", h), "origin statis dari env")
+	h["Origin"] = "http://example.com"
+	assert.Equal(t, 200, do(r, "/api/any", h), "same-origin dengan host server")
+	h["Origin"] = "http://lain.example"
+	assert.Equal(t, 403, do(r, "/api/any", h), "origin RS lain ditolak")
+}
+
+func TestRateLimited(t *testing.T) {
+	p := Principal{Kind: KindAPIKey, ClientID: uuid.New(), RateLimit: 10}
+	r := newApp(fakeAuth{byKey: map[string]Principal{"k": p}}, fakeLimiter{false})
+	req := httptest.NewRequest(http.MethodGet, "/api/any", nil)
+	req.Header.Set("X-API-Key", "k")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	assert.Equal(t, 429, rec.Code)
+	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
+}

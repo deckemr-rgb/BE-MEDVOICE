@@ -66,7 +66,7 @@ func (s *service) List(ctx context.Context, clientID, me uuid.UUID, q string) (L
 		}
 		items = append(items, ToUserResponse(a, me))
 	}
-	roles, err := s.repo.RolesFor(ctx, clientID)
+	roles, err := s.repo.RolesFor(ctx, nil, clientID)
 	if err != nil {
 		return ListResponse{}, err
 	}
@@ -89,7 +89,7 @@ func (s *service) Create(ctx context.Context, by auditlog.Actor, clientID uuid.U
 }
 
 func (s *service) CreateIn(ctx context.Context, db database.DBTX, by auditlog.Actor, clientID uuid.UUID, req CreateRequest) (CreatedResponse, error) {
-	roles, err := s.repo.RolesFor(ctx, clientID)
+	roles, err := s.repo.RolesFor(ctx, db, clientID)
 	if err != nil {
 		return CreatedResponse{}, err
 	}
@@ -111,6 +111,9 @@ func (s *service) CreateIn(ctx context.Context, db database.DBTX, by auditlog.Ac
 	if username == "" {
 		if email != "" {
 			username, _, _ = strings.Cut(email, "@")
+			if !usernameRe.MatchString(username) { // bagian depan email terlalu pendek (mis. "sa@"): pakai email utuh tanpa '@'
+				username = strings.ReplaceAll(email, "@", ".")
+			}
 		} else {
 			username = nip
 		}
@@ -148,7 +151,7 @@ func (s *service) CreateIn(ctx context.Context, db database.DBTX, by auditlog.Ac
 }
 
 func (s *service) Update(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID, req UpdateRequest) error {
-	roles, err := s.repo.RolesFor(ctx, clientID)
+	roles, err := s.repo.RolesFor(ctx, nil, clientID)
 	if err != nil {
 		return err
 	}

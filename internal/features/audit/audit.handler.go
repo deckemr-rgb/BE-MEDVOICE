@@ -7,7 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"medvoice-server/internal/pkg/apperror"
 	"medvoice-server/internal/pkg/auditlog"
 	"medvoice-server/internal/pkg/middleware"
 	"medvoice-server/internal/pkg/response"
@@ -84,8 +83,8 @@ func (h *Handler) List(c *gin.Context) {
 //	@Tags		audit
 //	@Produce	text/csv
 //	@Security	BearerAuth
-//	@Param		group	query	string	false	"login | klinis | simrs | admin"
-//	@Param		q		query	string	false	"cari"
+//	@Param		group	query		string	false	"login | klinis | simrs | admin"
+//	@Param		q		query		string	false	"cari"
 //	@Success	200		{string}	string	"CSV"
 //	@Router		/api/v1/admin/audit.csv [get]
 func (h *Handler) CSV(c *gin.Context) {
@@ -127,5 +126,3 @@ func atoi(s string) int {
 	n, _ := strconv.Atoi(s)
 	return n
 }
-
-var _ = apperror.Invalid

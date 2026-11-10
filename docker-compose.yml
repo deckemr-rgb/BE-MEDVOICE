@@ -1,0 +1,82 @@
+# BACKEND Go MedVoice (auth, RS/pengguna, sesi, integrasi SIMRS). Jalankan dari folder ini:
+#   docker compose up -d --build        -> API http://localhost:8090  (dokumentasi: /swagger/index.html)
+# Kecerdasan (STT, LLM, validator, kode) ada di ai-backend: jalankan ai-backend lebih dulu (API-nya di port 8000),
+# lalu set AI_SERVICE_KEY yang sama di kedua .env.
+# Port host SENGAJA berbeda dari ai-backend (8000/5432/6379/11434) dan simrs-server (8080) supaya bisa jalan berdampingan:
+#   API 8090 | Postgres 25432. Hanya di-bind ke 127.0.0.1; ubah lewat *_HOST_PORT di .env. Nama project berbeda agar volume tidak tertukar.
+name: medvoice-go
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-medvoice}
+      POSTGRES_USER: ${POSTGRES_USER:-medvoice}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-medvoice}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-25432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-medvoice} -d ${POSTGRES_DB:-medvoice}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    entrypoint: ["/app/migrate"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-medvoice}:${POSTGRES_PASSWORD:-medvoice}@postgres:5432/${POSTGRES_DB:-medvoice}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Data contoh (fiktif) untuk dev:  docker compose --profile seed run --rm seed
+  seed:
+    build: .
+    entrypoint: ["/app/seed"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-medvoice}:${POSTGRES_PASSWORD:-medvoice}@postgres:5432/${POSTGRES_DB:-medvoice}?sslmode=disable
+    profiles: ["seed"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  app:
+    build: .
+    image: medvoice-server
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HTTP_ADDR: ":8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-medvoice}:${POSTGRES_PASSWORD:-medvoice}@postgres:5432/${POSTGRES_DB:-medvoice}?sslmode=disable
+      # ai-backend berjalan di host (docker compose milik ai-backend, port 8000) atau di mana pun AI_BACKEND_URL menunjuk.
+      AI_BACKEND_URL: ${AI_BACKEND_URL:-http://host.docker.internal:8000}
+      AUDIO_DIR: /audio
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # supaya host.docker.internal juga jalan di Linux
+    volumes:
+      - audio:/audio
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8090}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  audio:

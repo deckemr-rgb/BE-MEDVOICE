@@ -1,0 +1,2921 @@
+basePath: /
+definitions:
+  aiclient.CodeRef:
+    properties:
+      code:
+        type: string
+      display:
+        type: string
+    type: object
+  aiclient.Status:
+    properties:
+      llm:
+        additionalProperties: {}
+        type: object
+      reachable:
+        type: boolean
+      stt:
+        additionalProperties: {}
+        type: object
+      terminology:
+        items:
+          properties:
+            code:
+              type: string
+            count:
+              type: integer
+            version:
+              type: string
+          type: object
+        type: array
+    type: object
+  audit.ItemResponse:
+    properties:
+      action:
+        example: soap.approve
+        type: string
+      actor:
+        example: dr. Budi
+        type: string
+      actor_type:
+        example: pengguna
+        type: string
+      at:
+        type: string
+      detail:
+        type: string
+      entity:
+        type: string
+      id:
+        type: integer
+      ip:
+        type: string
+      label:
+        example: SOAP disetujui dokter
+        type: string
+      session_id:
+        type: string
+    type: object
+  audit.ListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/audit.ItemResponse'
+        type: array
+      total:
+        type: integer
+    type: object
+  audit.SessionEntryResponse:
+    properties:
+      action:
+        example: soap.approve
+        type: string
+      actor_id:
+        type: string
+      actor_type:
+        enum:
+        - user
+        - api_client
+        - system
+        - ai
+        type: string
+      after:
+        additionalProperties: {}
+        type: object
+      at:
+        type: string
+      entity:
+        type: string
+      entity_id:
+        type: string
+    type: object
+  audit.WebhookLogItem:
+    properties:
+      at:
+        type: string
+      attempt: {}
+      error:
+        type: string
+      event:
+        type: string
+      ok:
+        type: boolean
+      session_id:
+        type: string
+    type: object
+  audit.WebhookLogResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/audit.WebhookLogItem'
+        type: array
+    type: object
+  auth.LoginRequest:
+    properties:
+      client:
+        description: 'Client opsional: nama RS untuk mempersempit pencarian; RS biasanya
+          otomatis dari akun.'
+        maxLength: 60
+        type: string
+      password:
+        maxLength: 200
+        type: string
+      username:
+        description: 'Username: email atau NIP (nama pengguna lama tetap diterima).'
+        example: budi@rs-contoh.id
+        maxLength: 200
+        type: string
+    required:
+    - password
+    - username
+    type: object
+  auth.TokenResponse:
+    properties:
+      access_token:
+        type: string
+      expires_in:
+        example: 28800
+        type: integer
+      token_type:
+        example: Bearer
+        type: string
+    type: object
+  consult.ApproveRequest:
+    properties:
+      acknowledge_flagged:
+        type: boolean
+      soap_id:
+        type: string
+    required:
+    - soap_id
+    type: object
+  consult.ApproveResponse:
+    properties:
+      soap_id:
+        type: string
+      status:
+        example: approved
+        type: string
+    type: object
+  consult.Candidate:
+    properties:
+      code:
+        type: string
+      display:
+        type: string
+      sim:
+        type: number
+    type: object
+  consult.CodeRequest:
+    properties:
+      code:
+        description: Code null/kosong = hapus pilihan kode.
+        maxLength: 40
+        type: string
+    type: object
+  consult.CodeResponse:
+    properties:
+      candidates:
+        items:
+          $ref: '#/definitions/consult.Candidate'
+        type: array
+      confidence:
+        type: number
+      final_code:
+        type: string
+      final_display:
+        type: string
+      id:
+        type: string
+      item_id:
+        type: string
+      reason:
+        type: string
+      state:
+        enum:
+        - saran
+        - terisi
+        - kosong
+        - dipilih_dokter
+        type: string
+      suggested_code:
+        type: string
+      suggested_display:
+        type: string
+      system:
+        type: string
+      system_version:
+        type: string
+    type: object
+  consult.ConsentRequest:
+    properties:
+      given:
+        type: boolean
+      note:
+        maxLength: 1000
+        type: string
+      recorded_by:
+        example: perawat Ani
+        maxLength: 200
+        minLength: 1
+        type: string
+    required:
+    - recorded_by
+    type: object
+  consult.CreateSessionRequest:
+    properties:
+      consent:
+        $ref: '#/definitions/consult.ConsentRequest'
+      doctor:
+        allOf:
+        - $ref: '#/definitions/consult.DoctorRef'
+        description: Doctor wajib bila dipanggil kunci API (dokter dikenali lewat
+          kode SIMRS-nya); diabaikan bila login pengguna.
+      no_rawat:
+        example: 2026/10/23/0001
+        maxLength: 100
+        minLength: 1
+        type: string
+    required:
+    - consent
+    - no_rawat
+    type: object
+  consult.CreatedSessionResponse:
+    properties:
+      id:
+        type: string
+      status:
+        example: recording
+        type: string
+    type: object
+  consult.DoctorRef:
+    properties:
+      display_name:
+        maxLength: 200
+        type: string
+      simrs_user_id:
+        maxLength: 100
+        type: string
+    required:
+    - display_name
+    - simrs_user_id
+    type: object
+  consult.FinishResponse:
+    properties:
+      jobs:
+        items:
+          $ref: '#/definitions/consult.JobResponse'
+        type: array
+      status:
+        example: processing
+        type: string
+    type: object
+  consult.ItemResponse:
+    properties:
+      dosis:
+        type: string
+      end_ms:
+        type: integer
+      evidence:
+        type: string
+      field:
+        type: string
+      id:
+        type: string
+      nama:
+        type: string
+      reasons:
+        items:
+          type: string
+        type: array
+      segment_idxs:
+        items:
+          type: integer
+        type: array
+      start_ms:
+        type: integer
+      status:
+        type: string
+      teks:
+        type: string
+      verdict:
+        enum:
+        - diterima
+        - ditandai
+        - ditolak
+        type: string
+    type: object
+  consult.JobResponse:
+    properties:
+      error_code:
+        type: string
+      id:
+        type: string
+      kind:
+        enum:
+        - stt
+        - extract
+        - validate
+        - map_codes
+        - soap
+        type: string
+      status:
+        enum:
+        - queued
+        - running
+        - succeeded
+        - failed
+        type: string
+    type: object
+  consult.LiveResponse:
+    properties:
+      segments:
+        items:
+          $ref: '#/definitions/consult.LiveSegment'
+        type: array
+      text:
+        type: string
+    type: object
+  consult.LiveSegment:
+    properties:
+      end_ms:
+        type: integer
+      start_ms:
+        type: integer
+      text:
+        type: string
+    type: object
+  consult.MissedResponse:
+    properties:
+      end_ms:
+        type: integer
+      kind:
+        enum:
+        - obat
+        - angka_satuan
+        - istilah_vocab
+        type: string
+      mention:
+        type: string
+      start_ms:
+        type: integer
+    type: object
+  consult.QueueItemResponse:
+    properties:
+      age:
+        type: integer
+      complaint:
+        type: string
+      name:
+        type: string
+      no_rawat:
+        type: string
+      rm:
+        type: string
+      session:
+        $ref: '#/definitions/consult.SessionRefResponse'
+      sex:
+        type: string
+      state:
+        description: 'State: menunggu | belum_hadir (dari SIMRS); engine menimpanya
+          dengan diperiksa/selesai menurut sesi MedVoice.'
+        type: string
+      time:
+        type: string
+    type: object
+  consult.QueueResponse:
+    properties:
+      date:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/consult.QueueItemResponse'
+        type: array
+      stats:
+        $ref: '#/definitions/consult.QueueStats'
+      supported:
+        type: boolean
+      unit:
+        type: string
+    type: object
+  consult.QueueStats:
+    properties:
+      avg_doc_seconds:
+        type: integer
+      done:
+        type: integer
+      review:
+        type: integer
+      today:
+        type: integer
+    type: object
+  consult.RetryResponse:
+    properties:
+      error_code:
+        type: string
+      ok:
+        type: boolean
+      submission_id:
+        type: string
+    type: object
+  consult.ReviewResponse:
+    properties:
+      codes:
+        items:
+          $ref: '#/definitions/consult.CodeResponse'
+        type: array
+      items:
+        items:
+          $ref: '#/definitions/consult.ItemResponse'
+        type: array
+      job_errors:
+        additionalProperties:
+          type: string
+        type: object
+      missed:
+        items:
+          $ref: '#/definitions/consult.MissedResponse'
+        type: array
+      notices:
+        description: 'Notices: kode pemberitahuan untuk UI (stt_kosong_isi_manual,
+          json_llm_rusak_isi_manual, kualitas_draft_rendah, ...).'
+        items:
+          type: string
+        type: array
+      session:
+        $ref: '#/definitions/consult.SessionResponse'
+      soap:
+        $ref: '#/definitions/consult.SOAPResponse'
+      transcript:
+        $ref: '#/definitions/consult.TranscriptResponse'
+    type: object
+  consult.SOAPRequest:
+    properties:
+      sentences:
+        items:
+          $ref: '#/definitions/consult.SentenceRequest'
+        maxItems: 400
+        type: array
+    required:
+    - sentences
+    type: object
+  consult.SOAPResponse:
+    properties:
+      approved:
+        type: boolean
+      approved_at:
+        type: string
+      id:
+        type: string
+      sentences:
+        items:
+          $ref: '#/definitions/consult.SentenceResponse'
+        type: array
+      source:
+        enum:
+        - ai
+        - dokter
+        type: string
+      version:
+        type: integer
+    type: object
+  consult.SegmentResponse:
+    properties:
+      end_ms:
+        type: integer
+      idx:
+        type: integer
+      speaker:
+        enum:
+        - dokter
+        - pasien
+        - tidak_diketahui
+        type: string
+      start_ms:
+        type: integer
+      text:
+        type: string
+    type: object
+  consult.SentenceRequest:
+    properties:
+      id:
+        description: ID kalimat lama bila mempertahankan/menyunting kalimat; kosong
+          = kalimat baru.
+        type: string
+      section:
+        enum:
+        - S
+        - O
+        - A
+        - P
+        type: string
+      text:
+        maxLength: 4000
+        minLength: 1
+        type: string
+    required:
+    - section
+    - text
+    type: object
+  consult.SentenceResponse:
+    properties:
+      ai_text:
+        type: string
+      evidence_item_ids:
+        items:
+          type: string
+        type: array
+      flagged:
+        type: boolean
+      id:
+        type: string
+      idx:
+        type: integer
+      is_ai_suspicion:
+        type: boolean
+      origin:
+        enum:
+        - ai
+        - dokter_edit
+        - dokter_baru
+        type: string
+      section:
+        type: string
+      text:
+        type: string
+    type: object
+  consult.SessionListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/consult.SessionSummaryResponse'
+        type: array
+      total:
+        type: integer
+    type: object
+  consult.SessionRefResponse:
+    properties:
+      id:
+        type: string
+      status:
+        type: string
+    type: object
+  consult.SessionResponse:
+    properties:
+      finished_at:
+        type: string
+      id:
+        type: string
+      jobs:
+        items:
+          $ref: '#/definitions/consult.JobResponse'
+        type: array
+      no_rawat:
+        type: string
+      patient:
+        $ref: '#/definitions/simrs.Patient'
+      started_at:
+        type: string
+      status:
+        type: string
+    type: object
+  consult.SessionSummaryResponse:
+    properties:
+      created_at:
+        type: string
+      duration_s:
+        type: integer
+      icd10:
+        type: string
+      id:
+        type: string
+      no_rawat:
+        type: string
+      patient:
+        $ref: '#/definitions/simrs.Patient'
+      status:
+        type: string
+    type: object
+  consult.SubmissionListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/consult.SubmissionResponse'
+        type: array
+      total:
+        type: integer
+    type: object
+  consult.SubmissionResponse:
+    properties:
+      adapter:
+        type: string
+      can_retry:
+        description: 'CanRetry: gagal, sesinya masih berstatus disetujui, dan belum
+          pernah berhasil terkirim.'
+        type: boolean
+      doctor:
+        type: string
+      error_code:
+        type: string
+      id:
+        type: string
+      no_rawat:
+        type: string
+      response_code:
+        type: integer
+      session_id:
+        type: string
+      status:
+        enum:
+        - pending
+        - succeeded
+        - failed
+        type: string
+      submitted_at:
+        type: string
+    type: object
+  consult.SubmitResponse:
+    properties:
+      idempotent:
+        type: boolean
+      status:
+        example: submitted
+        type: string
+      submission_id:
+        type: string
+    type: object
+  consult.TranscriptResponse:
+    properties:
+      is_empty:
+        type: boolean
+      segments:
+        items:
+          $ref: '#/definitions/consult.SegmentResponse'
+        type: array
+    type: object
+  consult.UploadResponse:
+    properties:
+      received:
+        example:
+        - dokter
+        - pasien
+        items:
+          type: string
+        type: array
+    type: object
+  consult.WidgetTokenResponse:
+    properties:
+      expires_in:
+        type: integer
+      token:
+        type: string
+      ui_path:
+        type: string
+    type: object
+  health.StatusResponse:
+    properties:
+      checks:
+        additionalProperties:
+          type: string
+        type: object
+      status:
+        example: ok
+        type: string
+    type: object
+  response.Envelope:
+    properties:
+      data: {}
+      error:
+        $ref: '#/definitions/response.ErrorBody'
+      meta:
+        $ref: '#/definitions/response.Meta'
+    type: object
+  response.ErrorBody:
+    properties:
+      code:
+        example: SESSION_NOT_FOUND
+        type: string
+      details: {}
+      message:
+        example: sesi tidak ditemukan
+        type: string
+      request_id:
+        example: 0192b3a4-5c6d-7e8f-9a0b-1c2d3e4f5a6b
+        type: string
+    type: object
+  response.Meta:
+    properties:
+      limit:
+        example: 20
+        type: integer
+      offset:
+        example: 0
+        type: integer
+      total:
+        example: 125
+        type: integer
+    type: object
+  simrs.Patient:
+    properties:
+      age:
+        type: integer
+      name:
+        type: string
+      rm:
+        type: string
+      sex:
+        type: string
+      unit:
+        type: string
+    type: object
+  tenant.AdapterRequest:
+    properties:
+      adapter:
+        example: mock
+        maxLength: 40
+        type: string
+    required:
+    - adapter
+    type: object
+  tenant.AdminRequest:
+    properties:
+      display_name:
+        maxLength: 200
+        minLength: 1
+        type: string
+      email:
+        maxLength: 120
+        type: string
+      nip:
+        maxLength: 40
+        type: string
+      password:
+        maxLength: 200
+        type: string
+    required:
+    - display_name
+    type: object
+  tenant.CreatedUser:
+    properties:
+      id:
+        type: string
+      temporary_password:
+        type: string
+      username:
+        type: string
+    type: object
+  tenant.HospitalCreatedResponse:
+    properties:
+      admin:
+        $ref: '#/definitions/tenant.CreatedUser'
+      id:
+        type: string
+      name:
+        type: string
+    type: object
+  tenant.HospitalListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/tenant.HospitalResponse'
+        type: array
+    type: object
+  tenant.HospitalPatch:
+    properties:
+      active:
+        type: boolean
+      monthly_quota:
+        minimum: 1
+        type: integer
+      rate_limit_per_min:
+        maximum: 10000
+        minimum: 1
+        type: integer
+      reset_quota:
+        type: boolean
+    type: object
+  tenant.HospitalRequest:
+    properties:
+      admin:
+        $ref: '#/definitions/tenant.AdminRequest'
+      monthly_quota:
+        minimum: 1
+        type: integer
+      name:
+        example: rs-harapan
+        maxLength: 60
+        type: string
+      rate_limit_per_min:
+        maximum: 10000
+        minimum: 1
+        type: integer
+    required:
+    - admin
+    - name
+    type: object
+  tenant.HospitalResponse:
+    properties:
+      active:
+        type: boolean
+      active_admins:
+        type: integer
+      active_users:
+        type: integer
+      adapter:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      monthly_quota:
+        type: integer
+      name:
+        type: string
+      rate_limit_per_min:
+        type: integer
+      sessions_this_month:
+        type: integer
+    type: object
+  tenant.IntegrationResponse:
+    properties:
+      adapter:
+        type: string
+      adapters:
+        items:
+          type: string
+        type: array
+      allowed_origins:
+        items:
+          type: string
+        type: array
+      failed_7d:
+        type: integer
+      keys:
+        items:
+          $ref: '#/definitions/tenant.KeyResponse'
+        type: array
+      last_submission_at:
+        type: string
+      last_success_at:
+        type: string
+      last_test:
+        $ref: '#/definitions/tenant.LastTestResponse'
+      monthly_quota:
+        type: integer
+      rate_limit_per_min:
+        type: integer
+      sessions_this_month:
+        type: integer
+      webhook_url:
+        type: string
+    type: object
+  tenant.KeyCreatedResponse:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+      prefix:
+        type: string
+    type: object
+  tenant.KeyRequest:
+    properties:
+      label:
+        example: SIMRS produksi
+        maxLength: 80
+        minLength: 1
+        type: string
+    required:
+    - label
+    type: object
+  tenant.KeyResponse:
+    properties:
+      created_at:
+        type: string
+      label:
+        type: string
+      last_used_at:
+        type: string
+      prefix:
+        type: string
+      revoked_at:
+        type: string
+    type: object
+  tenant.LastTestResponse:
+    properties:
+      at:
+        type: string
+      detail:
+        type: string
+      latency_ms:
+        type: integer
+      ok:
+        type: boolean
+    type: object
+  tenant.LimitSettings:
+    properties:
+      monthly_quota:
+        type: integer
+      rate_limit_per_min:
+        type: integer
+    type: object
+  tenant.OriginsRequest:
+    properties:
+      origins:
+        items:
+          type: string
+        maxItems: 10
+        type: array
+    type: object
+  tenant.OriginsResponse:
+    properties:
+      allowed_origins:
+        items:
+          type: string
+        type: array
+      ok:
+        type: boolean
+    type: object
+  tenant.PrivacyRequest:
+    properties:
+      consent_text:
+        maxLength: 2000
+        type: string
+      reset_retention:
+        type: boolean
+      retention_days:
+        maximum: 365
+        minimum: 1
+        type: integer
+    type: object
+  tenant.PrivacyResponse:
+    properties:
+      ok:
+        type: boolean
+      transcripts_recalculated:
+        description: 'TranscriptsRecalculated: jumlah transkrip yang masa simpannya
+          dihitung ulang (nil bila retensi tidak diubah).'
+        type: integer
+    type: object
+  tenant.PrivacySettings:
+    properties:
+      consent_text:
+        type: string
+      keep_audio:
+        type: boolean
+      retention_custom:
+        type: integer
+      retention_days:
+        type: integer
+      retention_default:
+        type: integer
+    type: object
+  tenant.PurgeResponse:
+    properties:
+      transcripts_purged:
+        type: integer
+    type: object
+  tenant.Role:
+    properties:
+      code:
+        type: string
+      description:
+        type: string
+      label:
+        type: string
+      rank:
+        type: integer
+      scope:
+        type: string
+    type: object
+  tenant.SecurityRequest:
+    properties:
+      session_minutes:
+        maximum: 1440
+        minimum: 15
+        type: integer
+    type: object
+  tenant.SecuritySettings:
+    properties:
+      session_custom:
+        type: integer
+      session_default:
+        type: integer
+      session_minutes:
+        type: integer
+    type: object
+  tenant.SettingsResponse:
+    properties:
+      limits:
+        $ref: '#/definitions/tenant.LimitSettings'
+      privacy:
+        $ref: '#/definitions/tenant.PrivacySettings'
+      roles:
+        items:
+          $ref: '#/definitions/tenant.Role'
+        type: array
+      security:
+        $ref: '#/definitions/tenant.SecuritySettings'
+      transcripts:
+        $ref: '#/definitions/tenant.TranscriptSettings'
+    type: object
+  tenant.SystemResponse:
+    properties:
+      ai:
+        $ref: '#/definitions/aiclient.Status'
+      ai_backend_url:
+        type: string
+      default_retention_days:
+        type: integer
+      default_session_minutes:
+        type: integer
+      keep_audio:
+        type: boolean
+      login_rate_per_min:
+        type: integer
+      max_audio_mb:
+        type: integer
+    type: object
+  tenant.TestResponse:
+    properties:
+      adapter:
+        type: string
+      detail:
+        type: string
+      latency_ms:
+        type: integer
+      ok:
+        type: boolean
+    type: object
+  tenant.TranscriptSettings:
+    properties:
+      due_for_purge:
+        type: integer
+      stored:
+        type: integer
+    type: object
+  tenant.WebhookRequest:
+    properties:
+      url:
+        description: URL kosong/null = webhook dimatikan.
+        maxLength: 500
+        type: string
+    type: object
+  tenant.WebhookResponse:
+    properties:
+      ok:
+        type: boolean
+      webhook_url:
+        type: string
+    type: object
+  tenant.WebhookSecretResponse:
+    properties:
+      secret:
+        type: string
+    type: object
+  users.ChangePasswordRequest:
+    properties:
+      current_password:
+        maxLength: 200
+        type: string
+      new_password:
+        maxLength: 200
+        type: string
+    required:
+    - current_password
+    - new_password
+    type: object
+  users.CreateRequest:
+    properties:
+      display_name:
+        example: dr. Budi Santoso
+        maxLength: 200
+        minLength: 1
+        type: string
+      email:
+        example: budi@rs-contoh.id
+        maxLength: 120
+        type: string
+      nip:
+        maxLength: 40
+        type: string
+      password:
+        description: Password kosong = dibuat acak dan ditampilkan SEKALI di respons.
+        maxLength: 200
+        type: string
+      role:
+        description: Role kosong = peran terendah yang sah untuk client ini (dokter
+          di RS, superadmin di platform).
+        enum:
+        - dokter
+        - admin
+        - superadmin
+        maxLength: 20
+        type: string
+      simrs_user_id:
+        example: D-0012
+        maxLength: 100
+        type: string
+      title:
+        description: 'Title: jabatan (teks bebas), mis. "Dokter Umum", "Sp.PD"; bukan
+          hak akses.'
+        maxLength: 80
+        type: string
+      username:
+        description: Username kosong = dari bagian depan email, atau NIP.
+        maxLength: 60
+        type: string
+    required:
+    - display_name
+    type: object
+  users.CreatedResponse:
+    properties:
+      id:
+        type: string
+      temporary_password:
+        description: TemporaryPassword hanya ada bila kata sandi dibuat otomatis;
+          tampil sekali.
+        type: string
+      username:
+        type: string
+    type: object
+  users.ListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/users.UserResponse'
+        type: array
+      role_labels:
+        additionalProperties:
+          type: string
+        type: object
+      roles:
+        description: 'Roles: peran yang boleh dipasang pada pengguna client ini, urut
+          dari terendah.'
+        items:
+          type: string
+        type: array
+      total:
+        type: integer
+    type: object
+  users.MeResponse:
+    properties:
+      client:
+        type: string
+      consent_text:
+        type: string
+      display_name:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      last_login_at:
+        type: string
+      nip:
+        type: string
+      role:
+        type: string
+      role_label:
+        type: string
+      scoped:
+        type: boolean
+      simrs_user_id:
+        type: string
+      title:
+        type: string
+      username:
+        type: string
+    type: object
+  users.ResetRequest:
+    properties:
+      password:
+        description: Password kosong = dibuat acak dan ditampilkan SEKALI di respons.
+        maxLength: 200
+        type: string
+    type: object
+  users.ResetResponse:
+    properties:
+      ok:
+        type: boolean
+      temporary_password:
+        type: string
+    type: object
+  users.UpdateRequest:
+    properties:
+      active:
+        type: boolean
+      display_name:
+        maxLength: 200
+        minLength: 1
+        type: string
+      email:
+        maxLength: 120
+        type: string
+      nip:
+        maxLength: 40
+        type: string
+      role:
+        maxLength: 20
+        type: string
+      simrs_user_id:
+        maxLength: 100
+        type: string
+      title:
+        maxLength: 80
+        type: string
+    type: object
+  users.UserResponse:
+    properties:
+      active:
+        type: boolean
+      created_at:
+        type: string
+      display_name:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      is_self:
+        type: boolean
+      last_login_at:
+        type: string
+      nip:
+        type: string
+      role:
+        type: string
+      simrs_user_id:
+        type: string
+      title:
+        type: string
+      username:
+        type: string
+    type: object
+info:
+  contact: {}
+  description: 'Backend MedVoice: auth, rumah sakit, sesi konsultasi, review SOAP,
+    integrasi SIMRS. Memanggil ai-backend untuk STT/LLM.'
+  title: MedVoice API
+  version: 0.1.0
+paths:
+  /api/v1/admin/audit:
+    get:
+      description: 'Peran admin/superadmin. Hanya metadata: tidak pernah memuat isi
+        transkrip, kata sandi, atau kunci.'
+      parameters:
+      - description: login | klinis | simrs | admin
+        in: query
+        name: group
+        type: string
+      - description: cari aksi/pelaku/IP
+        in: query
+        name: q
+        type: string
+      - description: bawaan 50, maks 200
+        in: query
+        name: limit
+        type: integer
+      - description: bawaan 0
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/audit.ListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Log audit RS (admin)
+      tags:
+      - audit
+  /api/v1/admin/audit.csv:
+    get:
+      parameters:
+      - description: login | klinis | simrs | admin
+        in: query
+        name: group
+        type: string
+      - description: cari
+        in: query
+        name: q
+        type: string
+      produces:
+      - text/csv
+      responses:
+        "200":
+          description: CSV
+          schema:
+            type: string
+      security:
+      - BearerAuth: []
+      summary: Ekspor log audit RS sebagai CSV
+      tags:
+      - audit
+  /api/v1/admin/integration:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.IntegrationResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Status integrasi SIMRS RS ini
+      tags:
+      - admin
+  /api/v1/admin/integration/adapter:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Nama adapter (lihat daftar di GET integration)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.AdapterRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Pilih adapter SIMRS
+      tags:
+      - admin
+  /api/v1/admin/integration/keys:
+    post:
+      consumes:
+      - application/json
+      description: Kunci utuh hanya muncul SEKALI di respons ini.
+      parameters:
+      - description: Label
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.KeyRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.KeyCreatedResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buat kunci API
+      tags:
+      - admin
+  /api/v1/admin/integration/keys/{prefix}/revoke:
+    post:
+      parameters:
+      - description: awalan kunci
+        in: path
+        name: prefix
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Cabut kunci API
+      tags:
+      - admin
+  /api/v1/admin/integration/origins:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Daftar origin skema://host[:port], maks 10
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.OriginsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.OriginsResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Atur origin (CORS) RS
+      tags:
+      - admin
+  /api/v1/admin/integration/submissions:
+    get:
+      parameters:
+      - description: succeeded | failed | pending
+        in: query
+        name: status
+        type: string
+      - description: bawaan 20, maks 100
+        in: query
+        name: limit
+        type: integer
+      - description: bawaan 0
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.SubmissionListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Riwayat pengiriman SOAP ke SIMRS (admin)
+      tags:
+      - admin
+  /api/v1/admin/integration/submissions/{id}/retry:
+    post:
+      parameters:
+      - description: ID pengiriman (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.RetryResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Kirim ulang SOAP yang gagal terkirim (admin)
+      tags:
+      - admin
+  /api/v1/admin/integration/test:
+    post:
+      description: Membaca antrean lewat adapter aktif; tidak menulis apa pun. Hasil
+        disimpan dan tampil di GET integration.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.TestResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Uji sambungan SIMRS
+      tags:
+      - admin
+  /api/v1/admin/integration/webhook:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: URL (kosong = matikan)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.WebhookRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.WebhookResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Atur URL webhook
+      tags:
+      - admin
+  /api/v1/admin/integration/webhook-log:
+    get:
+      description: Dari log audit; isinya hanya id sesi, nama event, dan kode galat.
+      parameters:
+      - description: bawaan 30, maks 100
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/audit.WebhookLogResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Riwayat pengiriman webhook RS
+      tags:
+      - audit
+  /api/v1/admin/integration/webhook-secret:
+    get:
+      description: 'Melihat rahasia dicatat di audit. Verifikasi: HMAC-SHA256(rahasia,
+        "<X-MedVoice-Timestamp>.<body>") == X-MedVoice-Signature.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.WebhookSecretResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Rahasia penanda-tangan webhook
+      tags:
+      - admin
+  /api/v1/admin/settings:
+    get:
+      description: 'Hal teknis server (STT/LLM, GPU, terminologi) sengaja tidak di
+        sini: lihat /platform/system.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.SettingsResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Pengaturan RS
+      tags:
+      - admin
+  /api/v1/admin/settings/privacy:
+    put:
+      consumes:
+      - application/json
+      description: Mengubah retensi juga menghitung ulang masa simpan transkrip yang
+        sudah ada. reset_retention=true kembali ke bawaan server.
+      parameters:
+      - description: Pengaturan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.PrivacyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.PrivacyResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Atur retensi transkrip dan teks persetujuan
+      tags:
+      - admin
+  /api/v1/admin/settings/purge:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.PurgeResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Hapus transkrip RS ini yang lewat masa retensi
+      tags:
+      - admin
+  /api/v1/admin/settings/security:
+    put:
+      consumes:
+      - application/json
+      description: session_minutes tidak dikirim = bawaan server. Berlaku pada login
+        berikutnya.
+      parameters:
+      - description: Pengaturan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.SecurityRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Atur masa sesi login
+      tags:
+      - admin
+  /api/v1/admin/users:
+    get:
+      description: 'Admin RS: pengguna RS-nya sendiri. Superadmin lewat /platform/hospitals/{hid}/users:
+        RS mana pun.'
+      parameters:
+      - description: cari nama/email/NIP/username
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar pengguna RS
+      tags:
+      - users
+    post:
+      consumes:
+      - application/json
+      description: Kata sandi kosong dibuat acak dan ditampilkan SEKALI di respons.
+        Login memakai email atau NIP (salah satu wajib).
+      parameters:
+      - description: Pengguna
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.CreateRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.CreatedResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buat pengguna
+      tags:
+      - users
+  /api/v1/admin/users/{id}:
+    put:
+      consumes:
+      - application/json
+      description: Hanya field yang dikirim yang berubah. Tidak dapat menonaktifkan/mengubah
+        peran diri sendiri; pengelola aktif terakhir tidak dapat diturunkan.
+      parameters:
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.UpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah pengguna
+      tags:
+      - users
+  /api/v1/admin/users/{id}/reset-password:
+    post:
+      consumes:
+      - application/json
+      description: Kata sandi kosong dibuat acak dan ditampilkan SEKALI. Kata sandi
+        sendiri diganti lewat POST /me/password.
+      parameters:
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Kata sandi baru (opsional)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.ResetRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ResetResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Atur ulang kata sandi pengguna
+      tags:
+      - users
+  /api/v1/auth/login:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Menukar email/NIP/username + kata sandi dengan token akses (JWT). Masa berlaku mengikuti pengaturan RS
+        (session_minutes) atau bawaan server. Dibatasi per IP (LOGIN_RATE_PER_MIN).
+      parameters:
+      - description: Kredensial
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/auth.LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/auth.TokenResponse'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      summary: Login pengguna
+      tags:
+      - auth
+  /api/v1/jobs/{id}:
+    get:
+      parameters:
+      - description: ID job (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.JobResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Status satu job pipeline
+      tags:
+      - sessions
+  /api/v1/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.MeResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Profil pengguna yang sedang login
+      tags:
+      - users
+  /api/v1/me/password:
+    post:
+      consumes:
+      - application/json
+      description: Wajib kata sandi saat ini. Token widget ditolak. Dibatasi 5 percobaan
+        per menit.
+      parameters:
+      - description: Kata sandi lama dan baru
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.ChangePasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ganti kata sandi sendiri
+      tags:
+      - users
+  /api/v1/platform/hospitals:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.HospitalListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar rumah sakit (superadmin)
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      description: RS dan admin dibuat dalam satu transaksi. Kata sandi admin kosong
+        dibuat acak dan ditampilkan SEKALI.
+      parameters:
+      - description: RS
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.HospitalRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.HospitalCreatedResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buat rumah sakit beserta admin pertamanya
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID RS (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/tenant.HospitalPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah status/batas rumah sakit
+      tags:
+      - platform
+  /api/v1/platform/system:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/tenant.SystemResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Status teknis server (superadmin)
+      tags:
+      - platform
+  /api/v1/queue:
+    get:
+      description: Dari SIMRS bila adapter mendukung (supported=true), digabung status
+        sesi MedVoice per pasien dan statistik dokter.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.QueueResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Antrean pasien hari ini
+      tags:
+      - sessions
+  /api/v1/sessions:
+    get:
+      parameters:
+      - description: no. rawat atau nama pasien
+        in: query
+        name: q
+        type: string
+      - description: recording | processing | review | approved | submitted | failed
+          | cancelled
+        in: query
+        name: status
+        type: string
+      - description: bawaan 8, maks 50
+        in: query
+        name: limit
+        type: integer
+      - description: bawaan 0
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.SessionListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Riwayat sesi dokter ini
+      tags:
+      - sessions
+    post:
+      consumes:
+      - application/json
+      description: Consent wajib tercatat. Kunci API harus menyertakan `doctor` (kode
+        dokter SIMRS). Adapter SIMRS memeriksa hak dokter atas pasien; kuota bulanan
+        RS ditegakkan.
+      parameters:
+      - description: Sesi
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/consult.CreateSessionRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.CreatedSessionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Mulai sesi konsultasi
+      tags:
+      - sessions
+  /api/v1/sessions/{id}:
+    get:
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.SessionResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Status sesi dan job pipeline
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/approve:
+    post:
+      consumes:
+      - application/json
+      description: Hanya versi terbaru buatan dokter, tidak kosong; kalimat bertanda
+        harus diakui (acknowledge_flagged). Status -> approved; webhook session.approved
+        diantrekan.
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: soap_id versi terbaru
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/consult.ApproveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.ApproveResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Setujui SOAP
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/audio:
+    post:
+      consumes:
+      - multipart/form-data
+      description: 'Multipart dengan satu atau lebih kanal: `dokter`, `pasien` (dua
+        mikrofon) atau `mixed` (satu mikrofon). Format: webm, wav, mp3, m4a, ogg,
+        opus, flac. Unggahan ulang kanal yang sama menggantikan yang lama.'
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: audio dokter
+        in: formData
+        name: dokter
+        type: file
+      - description: audio pasien
+        in: formData
+        name: pasien
+        type: file
+      - description: audio campuran
+        in: formData
+        name: mixed
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.UploadResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "413":
+          description: Request Entity Too Large
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "415":
+          description: Unsupported Media Type
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Unggah audio rekaman
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/audit:
+    get:
+      description: Kunci API melihat semua sesi RS-nya; pengguna hanya sesi miliknya.
+        Sesi lain menjawab 404 (tidak membocorkan).
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/audit.SessionEntryResponse'
+                  type: array
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Jejak audit satu sesi
+      tags:
+      - audit
+  /api/v1/sessions/{id}/codes/{suggestionId}:
+    put:
+      consumes:
+      - application/json
+      description: Kode wajib ada di tabel resmi (diperiksa ke ai-backend). code null
+        = hapus pilihan.
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: ID saran kode (UUID)
+        in: path
+        name: suggestionId
+        required: true
+        type: string
+      - description: Kode
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/consult.CodeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.CodeResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Pilih/ganti/hapus kode terminologi
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/finish:
+    post:
+      description: Status -> processing; job stt, extract, validate, map_codes, soap
+        diantrekan dan diproses worker. Pantau lewat GET /sessions/{id}.
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.FinishResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Selesai merekam; mulai pipeline
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/live:
+    post:
+      consumes:
+      - multipart/form-data
+      description: 'Hanya tampilan: tidak disimpan dan tidak dipakai untuk SOAP. Maks
+        5 MB per potongan.'
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: potongan audio
+        in: formData
+        name: chunk
+        required: true
+        type: file
+      - description: tidak kosong = model lebih akurat
+        in: formData
+        name: accurate
+        type: string
+      - description: tidak kosong = teks sementara (tercepat)
+        in: formData
+        name: partial
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.LiveResponse'
+              type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Pratinjau transkrip dari potongan audio
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/live/ws:
+    get:
+      description: 'Pesan pertama: {"t":"auth","token":"<token dokter/widget>"}. Lalu
+        kirim frame biner audio (<=64 KB) dan perintah {"t":"start|end|bye","ch":0,"id":1};
+        server meneruskan {"t":"partial|final|drop|status|error",...} dari STT. Tutup
+        4401 bila token/sesi tidak sah, 4503 bila STT tidak tersedia.'
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      responses: {}
+      summary: WebSocket pratinjau transkrip langsung
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/review:
+    get:
+      description: Hanya pengguna (dokter pemilik sesi atau token widget). Pembukaan
+        review dicatat di audit.
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.ReviewResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 'Data review: transkrip, butir, kode, draf SOAP'
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/soap:
+    put:
+      consumes:
+      - application/json
+      description: Membuat versi baru (source=dokter). Kalimat dengan `id` lama dipertahankan/disunting
+        (teks AI asli tersimpan); tanpa id = baru. Hanya pada status review/failed.
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Kalimat SOAP
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/consult.SOAPRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.SOAPResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Simpan SOAP versi dokter
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/submit:
+    post:
+      description: 'Idempoten: sesi yang sudah berhasil terkirim menjawab submission
+        lama. Gagal di SIMRS -> 502 SIMRS_SUBMIT_FAILED (tercatat, bisa dikirim ulang
+        admin).'
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.SubmitResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "502":
+          description: Bad Gateway
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Kirim SOAP yang disetujui ke SIMRS
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/warmup:
+    post:
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: string
+                  type: object
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Siapkan model STT saat layar rekam dibuka
+      tags:
+      - sessions
+  /api/v1/sessions/{id}/widget-token:
+    post:
+      description: 'Dipanggil server RS untuk menyematkan UI MedVoice: token berumur
+        pendek yang hanya berlaku untuk sesi ini dan bertindak sebagai dokter pemiliknya.'
+      parameters:
+      - description: ID sesi (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/consult.WidgetTokenResponse'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Token widget untuk satu sesi (kunci API)
+      tags:
+      - sessions
+  /api/v1/terminology/{system}/search:
+    get:
+      description: 'Diteruskan ke ai-backend (trigram + full-text; tanpa LLM). Sistem:
+        ICD10, KFA, LOINC, ICD9CM.'
+      parameters:
+      - description: ICD10 | KFA | LOINC | ICD9CM
+        in: path
+        name: system
+        required: true
+        type: string
+      - description: kata kunci (minimal 2 karakter)
+        in: query
+        name: q
+        required: true
+        type: string
+      - description: bawaan 10, maks 25
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/aiclient.CodeRef'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      - ApiKeyAuth: []
+      summary: Cari kode terminologi
+      tags:
+      - terminology
+  /healthz:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/health.StatusResponse'
+      summary: Liveness probe
+      tags:
+      - health
+  /readyz:
+    get:
+      description: Memeriksa PostgreSQL (wajib) serta STT dan LLM (hanya dilaporkan;
+        tidak menggagalkan readiness).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/health.StatusResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/health.StatusResponse'
+      summary: Readiness probe
+      tags:
+      - health
+schemes:
+- http
+- https
+securityDefinitions:
+  ApiKeyAuth:
+    description: Kunci API server rumah sakit (integrasi SIMRS)
+    in: header
+    name: X-API-Key
+    type: apiKey
+  BearerAuth:
+    description: 'Format: "Bearer {access_token}" (login pengguna atau token widget)'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

@@ -17,10 +17,10 @@ type RefsResolver func(ctx context.Context, noRawat, doctorSimrsID string) (*Ref
 
 // SatuSehat: adapter FHIR SatuSehat. BELUM diuji terhadap server sungguhan; dipasang hanya bila dikonfigurasi.
 type SatuSehat struct {
-	baseURL, authURL           string
-	clientID, clientSecret     string
-	refs                       RefsResolver
-	http                       *http.Client
+	baseURL, authURL       string
+	clientID, clientSecret string
+	refs                   RefsResolver
+	http                   *http.Client
 }
 
 type SatuSehatConfig struct {

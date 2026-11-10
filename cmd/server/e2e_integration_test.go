@@ -1,0 +1,634 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"medvoice-server/internal/features/users"
+	"medvoice-server/internal/pkg/aiclient"
+	"medvoice-server/internal/pkg/apikey"
+	"medvoice-server/internal/pkg/auditlog"
+	"medvoice-server/internal/pkg/config"
+	"medvoice-server/internal/pkg/database"
+	"medvoice-server/internal/pkg/password"
+)
+
+// Uji ujung-ke-ujung terhadap PostgreSQL sungguhan dengan ai-backend PALSU (httptest). Butuh TEST_DATABASE_URL ke
+// database yang boleh dikosongkan. Alur: superadmin membuat RS + admin -> admin membuat kunci API & dokter -> dokter
+// membuka sesi, unggah audio, selesai -> worker memanggil AI palsu -> review -> sunting SOAP -> setujui -> kirim ke SIMRS
+// (mock) -> webhook terkirim dan bertanda tangan -> audit tercatat; kunci API membuat sesi dan token widget.
+
+const serviceKey = "ai-service-key-0123456789"
+
+type fakeAI struct {
+	t     *testing.T
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeAI) handler() http.Handler {
+	mux := http.NewServeMux()
+	wrap := func(name string, fn func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get(aiclient.HeaderServiceKey) != serviceKey {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			f.mu.Lock()
+			f.calls = append(f.calls, name)
+			f.mu.Unlock()
+			fn(w, r)
+		}
+	}
+	js := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	mux.HandleFunc("GET /ai/v1/health", wrap("health", func(w http.ResponseWriter, _ *http.Request) {
+		js(w, map[string]any{"stt": map[string]any{"reachable": true}, "llm": map[string]any{"reachable": true}, "terminology": []any{}})
+	}))
+	mux.HandleFunc("POST /ai/v1/transcribe", wrap("transcribe", func(w http.ResponseWriter, r *http.Request) {
+		_, hdr, err := r.FormFile("file")
+		if err != nil || hdr.Size == 0 {
+			http.Error(w, "no file", 400)
+			return
+		}
+		js(w, aiclient.TranscribeResult{Model: "fake-stt", Language: "id", Segments: []aiclient.Segment{
+			{StartMs: 0, EndMs: 3000, Text: "Saya demam tiga hari, Dok."}, {StartMs: 3000, EndMs: 6000, Text: "Diagnosisnya hipertensi."}}})
+	}))
+	mux.HandleFunc("POST /ai/v1/analyze", wrap("analyze", func(w http.ResponseWriter, r *http.Request) {
+		var req aiclient.AnalyzeRequest
+		require.NoError(f.t, json.NewDecoder(r.Body).Decode(&req))
+		require.Len(f.t, req.Segments, 4, "dua kanal x dua segmen, berurutan waktu")
+		conf := 0.9
+		js(w, aiclient.AnalyzeResult{Model: "fake-llm", PromptVersion: "v-test", Attempts: 1,
+			Items: []aiclient.Item{
+				{Field: "keluhan_utama", Status: "dilaporkan_pasien", Teks: "demam 3 hari", Evidence: "Saya demam tiga hari", SegmentIdxs: []int{0}, StartMs: 0, EndMs: 3000, Verdict: "diterima", Reasons: []string{}},
+				{Field: "diagnosis", Status: "dinyatakan_dokter", Teks: "hipertensi", Evidence: "Diagnosisnya hipertensi", SegmentIdxs: []int{1}, StartMs: 3000, EndMs: 6000, Verdict: "ditandai", Reasons: []string{"pembicara_tidak_diketahui_dokter_harus_konfirmasi"}},
+			},
+			Missed: []aiclient.Missed{{Kind: "angka_satuan", Mention: "3 hari", SegmentIdx: 0, StartMs: 0, EndMs: 3000}},
+			Codes: []aiclient.CodeSuggestion{{ItemIndex: 1, System: "ICD10", SystemVersion: "2019", Candidates: []aiclient.Candidate{{Code: "I10", Display: "Essential (primary) hypertension", Sim: 0.9}},
+				SuggestedCode: "I10", SuggestedDisplay: "Essential (primary) hypertension", Confidence: &conf, State: "saran", Reason: "butir_ditandai"}},
+			SOAP: []aiclient.SOAPSentence{
+				{Section: "S", Idx: 0, Text: "Keluhan utama (dilaporkan pasien): demam 3 hari", EvidenceItemIndexes: []int{0}},
+				{Section: "O", Idx: 0, Text: "Tidak disebutkan"},
+				{Section: "A", Idx: 0, Text: "hipertensi", EvidenceItemIndexes: []int{1}, Flagged: true},
+				{Section: "P", Idx: 0, Text: "Tidak disebutkan"},
+			}})
+	}))
+	mux.HandleFunc("GET /ai/v1/terminology/{system}/codes/{code}", wrap("code", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("code") == "I10" {
+			js(w, aiclient.CodeRef{Code: "I10", Display: "Essential (primary) hypertension"})
+			return
+		}
+		http.Error(w, "not found", 404)
+	}))
+	mux.HandleFunc("GET /ai/v1/terminology/{system}/search", wrap("search", func(w http.ResponseWriter, _ *http.Request) {
+		js(w, []aiclient.CodeRef{{Code: "I10", Display: "Essential (primary) hypertension"}})
+	}))
+	mux.HandleFunc("POST /ai/v1/warmup", wrap("warmup", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202) }))
+	return mux
+}
+
+type client struct {
+	t   *testing.T
+	srv http.Handler
+}
+
+type env struct {
+	Data  json.RawMessage `json:"data"`
+	Error *struct {
+		Code string `json:"code"`
+	} `json:"error"`
+}
+
+func (c *client) do(method, path string, body any, auth map[string]string) (int, env) {
+	var rd io.Reader
+	ct := ""
+	switch b := body.(type) {
+	case nil:
+	case *bytes.Buffer:
+		rd = b
+	default:
+		raw, _ := json.Marshal(b)
+		rd, ct = bytes.NewReader(raw), "application/json"
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	for k, v := range auth {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	c.srv.ServeHTTP(rec, req)
+	var e env
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	return rec.Code, e
+}
+
+func (c *client) ok(method, path string, body any, auth map[string]string, want int, out any) {
+	c.t.Helper()
+	code, e := c.do(method, path, body, auth)
+	require.Equal(c.t, want, code, "%s %s -> %s", method, path, string(e.Data)+errCode(e))
+	if out != nil {
+		require.NoError(c.t, json.Unmarshal(e.Data, out))
+	}
+}
+
+func errCode(e env) string {
+	if e.Error != nil {
+		return " error=" + e.Error.Code
+	}
+	return ""
+}
+
+func bearer(tok string) map[string]string { return map[string]string{"Authorization": "Bearer " + tok} }
+
+func resetDB(t *testing.T, url string) {
+	pool, err := database.NewPool(context.Background(), url)
+	require.NoError(t, err)
+	defer pool.Close()
+	for _, s := range []string{"audit", "consult", "account", "tenant"} {
+		_, err := pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+s+" CASCADE")
+		require.NoError(t, err)
+	}
+	_, err = pool.Exec(context.Background(), "DROP TABLE IF EXISTS public.schema_migrations")
+	require.NoError(t, err)
+}
+
+func TestEndToEnd(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL tidak di-set")
+	}
+	password.Params.Memory, password.Params.Iterations, password.Params.Parallelism = 8*1024, 1, 1
+	resetDB(t, dbURL)
+	require.NoError(t, database.MigrateUp(dbURL))
+
+	ai := &fakeAI{t: t}
+	aiSrv := httptest.NewServer(ai.handler())
+	defer aiSrv.Close()
+
+	var hookMu sync.Mutex
+	var hooks []*http.Request
+	var hookBodies [][]byte
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		hookMu.Lock()
+		hooks, hookBodies = append(hooks, r), append(hookBodies, b)
+		hookMu.Unlock()
+		w.WriteHeader(200)
+	}))
+	defer hookSrv.Close()
+
+	audioDir := t.TempDir()
+	t.Setenv("DATABASE_URL", dbURL)
+	t.Setenv("JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789")
+	t.Setenv("API_KEY_PEPPER", "test-pepper-0123456789abcdef")
+	t.Setenv("AI_SERVICE_KEY", serviceKey)
+	t.Setenv("AI_BACKEND_URL", aiSrv.URL)
+	t.Setenv("AUDIO_DIR", audioDir)
+	t.Setenv("WORKER_POLL_INTERVAL", "200ms")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
+	cfg, err := config.Load()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pool, err := database.NewPool(ctx, dbURL)
+	require.NoError(t, err)
+	defer pool.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	aiClient := aiclient.New(cfg.AI)
+	app, err := buildApp(cfg, log, pool, aiClient)
+	require.NoError(t, err)
+	stop := app.worker.Start(ctx)
+	defer stop()
+	router, err := newRouter(cfg, log, pool, aiClient, app)
+	require.NoError(t, err)
+	c := &client{t: t, srv: router}
+
+	// --- superadmin dibuat langsung (seperti cmd/admin create-superadmin) ---
+	var platformID uuid.UUID
+	require.NoError(t, pool.QueryRow(ctx, `SELECT id FROM tenant.client WHERE is_platform`).Scan(&platformID))
+	_, err = app.users.Create(ctx, auditlog.Actor{Type: auditlog.ActorSystem}, platformID, users.CreateRequest{DisplayName: "SA", Email: "sa@platform.example", Password: "SuperAdmin-2026"})
+	require.NoError(t, err)
+
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "SuperAdmin-2026"}, nil, 200, &tok)
+	sa := bearer(tok.AccessToken)
+	code, _ := c.do("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "salah"}, nil)
+	assert.Equal(t, 401, code)
+
+	// --- RS + admin pertama ---
+	var hosp struct {
+		ID    uuid.UUID `json:"id"`
+		Admin struct {
+			TemporaryPassword string `json:"temporary_password"`
+		} `json:"admin"`
+	}
+	c.ok("POST", "/api/v1/platform/hospitals", map[string]any{"name": "rs-uji", "admin": map[string]any{"display_name": "Admin Uji", "email": "admin@rs-uji.example"}}, sa, 201, &hosp)
+	require.NotEmpty(t, hosp.Admin.TemporaryPassword)
+	code, e := c.do("POST", "/api/v1/platform/hospitals", map[string]any{"name": "rs-uji", "admin": map[string]any{"display_name": "x", "email": "y@z.example"}}, sa)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "HOSPITAL_NAME_TAKEN", e.Error.Code)
+	var hospitals struct {
+		Items []struct {
+			Name         string `json:"name"`
+			ActiveAdmins int    `json:"active_admins"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/platform/hospitals", nil, sa, 200, &hospitals)
+	require.Len(t, hospitals.Items, 1)
+	assert.Equal(t, 1, hospitals.Items[0].ActiveAdmins)
+	c.ok("GET", "/api/v1/platform/system", nil, sa, 200, nil)
+
+	// --- admin RS: ganti kata sandi, kunci API, dokter, webhook, origin ---
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "admin@rs-uji.example", "password": hosp.Admin.TemporaryPassword}, nil, 200, &tok)
+	adm := bearer(tok.AccessToken)
+	c.ok("POST", "/api/v1/me/password", map[string]any{"current_password": hosp.Admin.TemporaryPassword, "new_password": "AdminBaru-2026"}, adm, 200, nil)
+	var key struct {
+		Key    string `json:"key"`
+		Prefix string `json:"prefix"`
+	}
+	c.ok("POST", "/api/v1/admin/integration/keys", map[string]any{"label": "SIMRS"}, adm, 201, &key)
+	apiKey := map[string]string{"X-API-Key": key.Key}
+	c.ok("PUT", "/api/v1/admin/integration/webhook", map[string]any{"url": hookSrv.URL + "/hook"}, adm, 200, nil)
+	c.ok("PUT", "/api/v1/admin/integration/origins", map[string]any{"origins": []string{"http://simrs.rs-uji.example"}}, adm, 200, nil)
+	code, e = c.do("PUT", "/api/v1/admin/integration/origins", map[string]any{"origins": []string{"simrs.rs-uji.example"}}, adm)
+	assert.Equal(t, 400, code)
+	assert.Equal(t, "ORIGIN_INVALID", e.Error.Code)
+	var secret struct {
+		Secret string `json:"secret"`
+	}
+	c.ok("GET", "/api/v1/admin/integration/webhook-secret", nil, adm, 200, &secret)
+	var doc struct {
+		ID                uuid.UUID `json:"id"`
+		TemporaryPassword string    `json:"temporary_password"`
+	}
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Budi", "email": "budi@rs-uji.example", "simrs_user_id": "D-1"}, adm, 201, &doc)
+	c.ok("POST", "/api/v1/admin/integration/test", nil, adm, 200, nil)
+	var integ struct {
+		Keys []struct {
+			Prefix string `json:"prefix"`
+		} `json:"keys"`
+		Adapter string `json:"adapter"`
+	}
+	c.ok("GET", "/api/v1/admin/integration", nil, adm, 200, &integ)
+	require.Len(t, integ.Keys, 1)
+	assert.Equal(t, key.Prefix, integ.Keys[0].Prefix)
+	assert.Equal(t, "mock", integ.Adapter)
+
+	// --- dokter: sesi, audio, selesai, pipeline ---
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "budi@rs-uji.example", "password": doc.TemporaryPassword}, nil, 200, &tok)
+	dr := bearer(tok.AccessToken)
+	var me struct {
+		Client string `json:"client"`
+		Role   string `json:"role"`
+	}
+	c.ok("GET", "/api/v1/me", nil, dr, 200, &me)
+	assert.Equal(t, "rs-uji", me.Client)
+	assert.Equal(t, "dokter", me.Role)
+	code, _ = c.do("GET", "/api/v1/admin/users", nil, dr)
+	assert.Equal(t, 403, code, "dokter bukan admin")
+
+	var sess struct {
+		ID     uuid.UUID `json:"id"`
+		Status string    `json:"status"`
+	}
+	code, e = c.do("POST", "/api/v1/sessions", map[string]any{"no_rawat": "2026/10/23/0001", "consent": map[string]any{"given": false, "recorded_by": "perawat"}}, dr)
+	assert.Equal(t, 400, code)
+	assert.Equal(t, "SESSION_CONSENT_REQUIRED", e.Error.Code)
+	c.ok("POST", "/api/v1/sessions", map[string]any{"no_rawat": "2026/10/23/0001", "consent": map[string]any{"given": true, "recorded_by": "perawat"}}, dr, 201, &sess)
+	assert.Equal(t, "recording", sess.Status)
+	sid := sess.ID.String()
+
+	c.ok("POST", "/api/v1/sessions/"+sid+"/warmup", nil, dr, 202, nil)
+	code, e = c.do("POST", "/api/v1/sessions/"+sid+"/finish", nil, dr) // belum ada audio: tetap boleh selesai? Tidak: audio diunggah dulu di alur normal
+	assert.Equal(t, 202, code)
+	// Sesi tanpa audio: pipeline gagal "skipped_stt_empty" -> status failed (dokter isi manual). Pakai sesi ini untuk uji alur gagal.
+	waitStatus(t, c, dr, sid, "failed")
+	var review struct {
+		Notices []string `json:"notices"`
+	}
+	c.ok("GET", "/api/v1/sessions/"+sid+"/review", nil, dr, 200, &review)
+	assert.Contains(t, review.Notices, "stt_kosong_isi_manual")
+
+	// Sesi kedua dengan audio.
+	c.ok("POST", "/api/v1/sessions", map[string]any{"no_rawat": "2026/10/23/0002", "consent": map[string]any{"given": true, "recorded_by": "perawat"}}, dr, 201, &sess)
+	sid = sess.ID.String()
+	body, ct := multipartAudio(t, map[string]string{"dokter": "dokter.wav", "pasien": "pasien.wav"})
+	var up struct {
+		Received []string `json:"received"`
+	}
+	c.ok("POST", "/api/v1/sessions/"+sid+"/audio", body, map[string]string{"Authorization": dr["Authorization"], "Content-Type": ct}, 200, &up)
+	assert.ElementsMatch(t, []string{"dokter", "pasien"}, up.Received)
+	bad, bct := multipartAudio(t, map[string]string{"dokter": "dokter.exe"})
+	code, e = c.do("POST", "/api/v1/sessions/"+sid+"/audio", bad, map[string]string{"Authorization": dr["Authorization"], "Content-Type": bct})
+	assert.Equal(t, 415, code)
+	assert.Equal(t, "AUDIO_UNSUPPORTED_TYPE", e.Error.Code)
+	entries, _ := os.ReadDir(filepath.Join(audioDir, sid))
+	assert.Len(t, entries, 2)
+
+	c.ok("POST", "/api/v1/sessions/"+sid+"/finish", nil, dr, 202, nil)
+	code, e = c.do("POST", "/api/v1/sessions/"+sid+"/finish", nil, dr)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "SESSION_NOT_RECORDING", e.Error.Code)
+	waitStatus(t, c, dr, sid, "review")
+	_, statErr := os.Stat(filepath.Join(audioDir, sid))
+	assert.True(t, os.IsNotExist(statErr), "audio asli dihapus setelah STT")
+
+	var full struct {
+		Session struct {
+			Jobs []struct {
+				Kind, Status string
+			} `json:"jobs"`
+		} `json:"session"`
+		Transcript struct {
+			Segments []struct {
+				Speaker string `json:"speaker"`
+				Text    string `json:"text"`
+			} `json:"segments"`
+		} `json:"transcript"`
+		Items []struct {
+			ID      uuid.UUID `json:"id"`
+			Field   string    `json:"field"`
+			Verdict string    `json:"verdict"`
+		} `json:"items"`
+		Missed []struct {
+			Mention string `json:"mention"`
+		} `json:"missed"`
+		Codes []struct {
+			ID               uuid.UUID `json:"id"`
+			ItemID           uuid.UUID `json:"item_id"`
+			State            string    `json:"state"`
+			SuggestedDisplay string    `json:"suggested_display"`
+		} `json:"codes"`
+		SOAP struct {
+			ID        uuid.UUID `json:"id"`
+			Source    string    `json:"source"`
+			Sentences []struct {
+				ID              uuid.UUID   `json:"id"`
+				Section         string      `json:"section"`
+				Text            string      `json:"text"`
+				Flagged         bool        `json:"flagged"`
+				EvidenceItemIDs []uuid.UUID `json:"evidence_item_ids"`
+			} `json:"sentences"`
+		} `json:"soap"`
+	}
+	c.ok("GET", "/api/v1/sessions/"+sid+"/review", nil, dr, 200, &full)
+	assert.Len(t, full.Transcript.Segments, 4)
+	assert.Equal(t, "dokter", full.Transcript.Segments[0].Speaker)
+	require.Len(t, full.Items, 2)
+	assert.Equal(t, "ditandai", full.Items[1].Verdict)
+	require.Len(t, full.Missed, 1)
+	require.Len(t, full.Codes, 1)
+	assert.Equal(t, full.Items[1].ID, full.Codes[0].ItemID, "saran kode merujuk butir diagnosis lewat indeks -> id")
+	assert.Equal(t, "saran", full.Codes[0].State)
+	assert.Equal(t, "ai", full.SOAP.Source)
+	require.Len(t, full.SOAP.Sentences, 4)
+	assert.Equal(t, []uuid.UUID{full.Items[0].ID}, full.SOAP.Sentences[0].EvidenceItemIDs)
+	assert.True(t, full.SOAP.Sentences[2].Flagged)
+	for _, j := range full.Session.Jobs {
+		assert.Equal(t, "succeeded", j.Status, j.Kind)
+	}
+
+	// --- kode: pilih, kode tak dikenal ditolak ---
+	var codeOut struct {
+		State        string `json:"state"`
+		FinalDisplay string `json:"final_display"`
+	}
+	codeID := full.Codes[0].ID.String()
+	code, e = c.do("PUT", "/api/v1/sessions/"+sid+"/codes/"+codeID, map[string]any{"code": "Z99"}, dr)
+	assert.Equal(t, 400, code)
+	assert.Equal(t, "CODE_NOT_IN_TERMINOLOGY", e.Error.Code)
+	c.ok("PUT", "/api/v1/sessions/"+sid+"/codes/"+codeID, map[string]any{"code": "I10"}, dr, 200, &codeOut)
+	assert.Equal(t, "dipilih_dokter", codeOut.State)
+	assert.Equal(t, "Essential (primary) hypertension", codeOut.FinalDisplay)
+	var search []struct{ Code string }
+	c.ok("GET", "/api/v1/terminology/icd10/search?q=hiper", nil, dr, 200, &search)
+	require.Len(t, search, 1)
+
+	// --- SOAP: setujui versi AI ditolak; simpan versi dokter; flagged harus diakui ---
+	code, e = c.do("POST", "/api/v1/sessions/"+sid+"/approve", map[string]any{"soap_id": full.SOAP.ID}, dr)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "SOAP_DOCTOR_VERSION_REQUIRED", e.Error.Code)
+	var sentences []map[string]any
+	for _, s := range full.SOAP.Sentences {
+		sentences = append(sentences, map[string]any{"id": s.ID, "section": s.Section, "text": s.Text})
+	}
+	sentences = append(sentences, map[string]any{"section": "P", "text": "Amlodipine 5 mg sekali sehari"})
+	var saved struct {
+		ID        uuid.UUID `json:"id"`
+		Version   int       `json:"version"`
+		Sentences []struct {
+			Section string `json:"section"`
+			Origin  string `json:"origin"`
+			Text    string `json:"text"`
+		} `json:"sentences"`
+	}
+	c.ok("PUT", "/api/v1/sessions/"+sid+"/soap", map[string]any{"sentences": sentences}, dr, 200, &saved)
+	assert.Equal(t, 2, saved.Version)
+	origins := map[string]string{}
+	for _, s := range saved.Sentences {
+		origins[s.Section+":"+s.Text] = s.Origin
+	}
+	assert.Equal(t, "ai", origins["A:hipertensi"])
+	assert.Equal(t, "dokter_baru", origins["P:Amlodipine 5 mg sekali sehari"])
+	code, e = c.do("POST", "/api/v1/sessions/"+sid+"/approve", map[string]any{"soap_id": saved.ID}, dr)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "SOAP_FLAGGED_NOT_ACKNOWLEDGED", e.Error.Code)
+	c.ok("POST", "/api/v1/sessions/"+sid+"/approve", map[string]any{"soap_id": saved.ID, "acknowledge_flagged": true}, dr, 200, nil)
+	code, _ = c.do("PUT", "/api/v1/sessions/"+sid+"/soap", map[string]any{"sentences": sentences}, dr)
+	assert.Equal(t, 409, code, "setelah disetujui tidak bisa disunting")
+
+	// --- kirim ke SIMRS (mock), idempoten ---
+	var sub struct {
+		Status       string    `json:"status"`
+		SubmissionID uuid.UUID `json:"submission_id"`
+		Idempotent   bool      `json:"idempotent"`
+	}
+	c.ok("POST", "/api/v1/sessions/"+sid+"/submit", nil, dr, 200, &sub)
+	assert.Equal(t, "submitted", sub.Status)
+	first := sub.SubmissionID
+	c.ok("POST", "/api/v1/sessions/"+sid+"/submit", nil, dr, 200, &sub)
+	assert.True(t, sub.Idempotent)
+	assert.Equal(t, first, sub.SubmissionID)
+	var subs struct {
+		Total int `json:"total"`
+		Items []struct {
+			Status   string `json:"status"`
+			CanRetry bool   `json:"can_retry"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/integration/submissions", nil, adm, 200, &subs)
+	require.Equal(t, 1, subs.Total)
+	assert.Equal(t, "succeeded", subs.Items[0].Status)
+	assert.False(t, subs.Items[0].CanRetry)
+
+	// --- daftar & antrean & audit ---
+	var list struct {
+		Total int `json:"total"`
+		Items []struct {
+			Status string `json:"status"`
+			ICD10  string `json:"icd10"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/sessions?status=submitted", nil, dr, 200, &list)
+	require.Equal(t, 1, list.Total)
+	assert.Equal(t, "I10", list.Items[0].ICD10)
+	var queue struct {
+		Supported bool `json:"supported"`
+		Items     []struct {
+			NoRawat string `json:"no_rawat"`
+			State   string `json:"state"`
+		} `json:"items"`
+		Stats struct{ Review int }
+	}
+	c.ok("GET", "/api/v1/queue", nil, dr, 200, &queue)
+	assert.True(t, queue.Supported)
+	for _, it := range queue.Items {
+		if it.NoRawat == "2026/10/23/0002" {
+			assert.Equal(t, "selesai", it.State)
+		}
+	}
+	var sessAudit []struct {
+		Action string `json:"action"`
+	}
+	c.ok("GET", "/api/v1/sessions/"+sid+"/audit", nil, dr, 200, &sessAudit)
+	actions := map[string]bool{}
+	for _, a := range sessAudit {
+		actions[a.Action] = true
+	}
+	for _, want := range []string{"session.create", "audio.upload", "session.finish", "audio.deleted", "soap.ai_generated", "review.view", "code.set", "soap.edit", "soap.approve", "simrs.submit"} {
+		assert.True(t, actions[want], want)
+	}
+	var adminAudit struct {
+		Total int `json:"total"`
+		Items []struct {
+			Label string `json:"label"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/audit?group=klinis", nil, adm, 200, &adminAudit)
+	assert.Greater(t, adminAudit.Total, 5)
+	code, _ = c.do("GET", "/api/v1/admin/audit.csv", nil, adm)
+	assert.Equal(t, 200, code)
+
+	// --- webhook: session.processed + session.approved + session.submitted, bertanda tangan ---
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		hookMu.Lock()
+		n := len(hooks)
+		hookMu.Unlock()
+		if n >= 4 || time.Now().After(deadline) { // 2 sesi processed + approved + submitted
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	hookMu.Lock()
+	defer hookMu.Unlock()
+	require.GreaterOrEqual(t, len(hooks), 4, "webhook terkirim")
+	events := map[string]int{}
+	for i, r := range hooks {
+		events[r.Header.Get("X-MedVoice-Event")]++
+		sig := apikey.SignWebhook(secret.Secret, r.Header.Get("X-MedVoice-Timestamp"), hookBodies[i])
+		assert.Equal(t, sig, r.Header.Get("X-MedVoice-Signature"), "tanda tangan cocok dengan rahasia dari halaman admin")
+		assert.NotContains(t, string(hookBodies[i]), "demam", "payload tanpa data klinis")
+	}
+	assert.Equal(t, 2, events["session.processed"])
+	assert.Equal(t, 1, events["session.approved"])
+	assert.Equal(t, 1, events["session.submitted"])
+
+	// --- kunci API: sesi atas nama dokter SIMRS, token widget hanya untuk sesi itu ---
+	c.ok("POST", "/api/v1/sessions", map[string]any{"no_rawat": "2026/10/23/0003", "consent": map[string]any{"given": true, "recorded_by": "SIMRS"},
+		"doctor": map[string]any{"simrs_user_id": "D-1", "display_name": "dr. Budi"}}, apiKey, 201, &sess)
+	var widget struct {
+		Token string `json:"token"`
+	}
+	c.ok("POST", "/api/v1/sessions/"+sess.ID.String()+"/widget-token", nil, apiKey, 200, &widget)
+	w := bearer(widget.Token)
+	c.ok("GET", "/api/v1/sessions/"+sess.ID.String(), nil, w, 200, nil)
+	code, _ = c.do("GET", "/api/v1/sessions/"+sid, nil, w)
+	assert.Equal(t, 404, code, "token widget tidak melihat sesi lain")
+	code, e = c.do("POST", "/api/v1/sessions", map[string]any{"no_rawat": "x", "consent": map[string]any{"given": true, "recorded_by": "y"}}, w)
+	assert.Equal(t, 403, code)
+	assert.Equal(t, "SESSION_SCOPED_TOKEN", e.Error.Code)
+	code, _ = c.do("POST", "/api/v1/sessions/"+sess.ID.String()+"/widget-token", nil, dr)
+	assert.Equal(t, 403, code, "hanya kunci API")
+	code, _ = c.do("GET", "/api/v1/sessions/"+sess.ID.String(), nil, map[string]string{"X-API-Key": "mvk_salah"})
+	assert.Equal(t, 401, code)
+
+	// --- origin per RS ditegakkan pada request browser ---
+	req := httptest.NewRequest("GET", "/api/v1/me", nil)
+	req.Header.Set("Authorization", dr["Authorization"])
+	req.Header.Set("Origin", "http://lain.example")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	assert.Equal(t, 403, rec.Code)
+	req.Header.Set("Origin", "http://simrs.rs-uji.example")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	assert.Equal(t, 200, rec.Code)
+	assert.Equal(t, "http://simrs.rs-uji.example", rec.Header().Get("Access-Control-Allow-Origin"))
+
+	ai.mu.Lock()
+	assert.Contains(t, strings.Join(ai.calls, ","), "transcribe,transcribe,analyze")
+	ai.mu.Unlock()
+	fmt.Println("e2e selesai; panggilan AI:", ai.calls)
+}
+
+func waitStatus(t *testing.T, c *client, auth map[string]string, sid, want string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var s struct {
+			Status string `json:"status"`
+			Jobs   []struct {
+				Kind, Status, ErrorCode string
+			} `json:"jobs"`
+		}
+		c.ok("GET", "/api/v1/sessions/"+sid, nil, auth, 200, &s)
+		if s.Status == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status %s tidak tercapai; terakhir %s, jobs %+v", want, s.Status, s.Jobs)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func multipartAudio(t *testing.T, files map[string]string) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for field, name := range files {
+		w, err := mw.CreateFormFile(field, name)
+		require.NoError(t, err)
+		_, _ = w.Write([]byte("RIFF....WAVEfmt fake audio bytes"))
+	}
+	require.NoError(t, mw.Close())
+	return &buf, mw.FormDataContentType()
+}

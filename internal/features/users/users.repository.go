@@ -173,8 +173,11 @@ func scanRole(row pgx.CollectableRow) (Role, error) {
 	return r, row.Scan(&r.Code, &r.Label, &r.Scope, &r.Rank, &r.Description)
 }
 
-func (r *repository) RolesFor(ctx context.Context, clientID uuid.UUID) ([]Role, error) {
-	rows, err := r.pool.Query(ctx, `SELECT r.code, r.label, r.scope, r.rank, r.description FROM account.role r
+func (r *repository) RolesFor(ctx context.Context, db database.DBTX, clientID uuid.UUID) ([]Role, error) {
+	if db == nil {
+		db = r.pool
+	}
+	rows, err := db.Query(ctx, `SELECT r.code, r.label, r.scope, r.rank, r.description FROM account.role r
 		WHERE r.scope = (SELECT CASE WHEN is_platform THEN 'platform' ELSE 'hospital' END FROM tenant.client WHERE id = $1) ORDER BY r.rank`, clientID)
 	if err != nil {
 		return nil, fmt.Errorf("users: peran: %w", err)

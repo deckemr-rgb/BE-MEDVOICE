@@ -50,6 +50,13 @@ func NewOrigins(cfg CORSConfig) *Origins {
 	return o
 }
 
+// SetSource memasang sumber origin per RS (dipanggil saat perakitan, setelah service tenant ada).
+func (o *Origins) SetSource(src OriginSource) {
+	o.mu.Lock()
+	o.source, o.cached, o.fetched = src, nil, time.Time{}
+	o.mu.Unlock()
+}
+
 // Invalidate membuang cache agar perubahan origin RS langsung berlaku.
 func (o *Origins) Invalidate() {
 	o.mu.Lock()
@@ -103,11 +110,14 @@ func (o *Origins) AllowedFor(origin, host string, clientOrigins []string) bool {
 }
 
 func (o *Origins) known(ctx context.Context) map[string]struct{} {
-	if o.source == nil {
-		return nil
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.source == nil {
+		return nil
+	}
 	if o.cached != nil && o.now().Sub(o.fetched) < o.ttl {
 		return o.cached
 	}

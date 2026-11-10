@@ -1,0 +1,65 @@
+package main
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+
+	"medvoice-server/internal/features/audit"
+	"medvoice-server/internal/features/consult"
+	"medvoice-server/internal/features/tenant"
+	"medvoice-server/internal/features/users"
+	"medvoice-server/internal/pkg/middleware"
+	"medvoice-server/internal/pkg/testutil"
+)
+
+// Matriks hak akses: setiap rute yang dibatasi peran/jenis principal harus menolak principal yang salah SEBELUM
+// handler dipanggil (service nil: bila handler sampai terpanggil, test panic = bukti middleware bocor).
+func routerFor(p middleware.Principal) *gin.Engine {
+	r := testutil.NewRouter()
+	r.Use(testutil.WithPrincipal(p))
+	v1 := r.Group("/api/v1")
+	users.RegisterRoutes(v1, users.NewHandler(nil))
+	tenant.RegisterRoutes(v1, tenant.NewHandler(nil))
+	consult.RegisterRoutes(v1, consult.NewHandler(nil))
+	audit.RegisterRoutes(v1, audit.NewHandler(nil))
+	return r
+}
+
+func TestForbiddenMatrix(t *testing.T) {
+	doctor := testutil.UserPrincipal(middleware.RoleDoctor)
+	admin := testutil.UserPrincipal(middleware.RoleAdmin)
+	widget := testutil.UserPrincipal(middleware.RoleAdmin)
+	widget.SessionScope = doctor.UserID
+	apiKey := testutil.APIKeyPrincipal()
+
+	cases := []struct {
+		name   string
+		p      middleware.Principal
+		method string
+		path   string
+	}{
+		{"dokter ke admin users", doctor, http.MethodGet, "/api/v1/admin/users"},
+		{"dokter ke integrasi", doctor, http.MethodGet, "/api/v1/admin/integration"},
+		{"dokter ke pengaturan", doctor, http.MethodPut, "/api/v1/admin/settings/privacy"},
+		{"dokter ke audit RS", doctor, http.MethodGet, "/api/v1/admin/audit"},
+		{"dokter ke pengiriman", doctor, http.MethodGet, "/api/v1/admin/integration/submissions"},
+		{"admin ke platform", admin, http.MethodGet, "/api/v1/platform/hospitals"},
+		{"admin ke sistem", admin, http.MethodGet, "/api/v1/platform/system"},
+		{"admin ke pengguna RS lain", admin, http.MethodGet, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/users"},
+		{"token widget ke admin", widget, http.MethodGet, "/api/v1/admin/users"},
+		{"kunci API ke profil", apiKey, http.MethodGet, "/api/v1/me"},
+		{"kunci API ke review", apiKey, http.MethodGet, "/api/v1/sessions/" + doctor.UserID.String() + "/review"},
+		{"kunci API ke antrean", apiKey, http.MethodGet, "/api/v1/queue"},
+		{"kunci API ke admin", apiKey, http.MethodGet, "/api/v1/admin/integration"},
+		{"dokter ke widget-token", doctor, http.MethodPost, "/api/v1/sessions/" + doctor.UserID.String() + "/widget-token"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := testutil.DoJSON(t, routerFor(c.p), c.method, c.path, map[string]any{})
+			assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		})
+	}
+}

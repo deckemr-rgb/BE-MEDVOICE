@@ -22,11 +22,11 @@ var actionLabel = map[string]string{
 	"code.set": "Kode diubah dokter", "transcript.purged": "Transkrip dihapus (retensi)", "simrs.submit": "Kirim SOAP ke SIMRS",
 	"simrs.resubmit": "Kirim ulang SOAP ke SIMRS", "webhook.sent": "Webhook terkirim", "webhook.failed": "Webhook gagal",
 	"widget.token_issued": "Token widget diterbitkan",
-	"admin.user_created": "Pengguna dibuat", "admin.user_updated": "Pengguna diubah", "admin.password_reset": "Kata sandi pengguna diatur ulang",
+	"admin.user_created":  "Pengguna dibuat", "admin.user_updated": "Pengguna diubah", "admin.password_reset": "Kata sandi pengguna diatur ulang",
 	"admin.key_created": "Kunci API dibuat", "admin.key_revoked": "Kunci API dicabut", "admin.webhook_set": "Webhook diubah",
 	"admin.webhook_secret_viewed": "Rahasia webhook dilihat", "admin.adapter_set": "Adapter SIMRS diganti", "admin.origins_set": "Origin diubah",
 	"admin.privacy_set": "Pengaturan data & privasi diubah", "admin.security_set": "Pengaturan keamanan diubah", "admin.purge_run": "Pembersihan transkrip dijalankan",
-	"admin.audit_exported": "Log audit diekspor",
+	"admin.audit_exported":      "Log audit diekspor",
 	"platform.hospital_created": "Rumah sakit dibuat", "platform.hospital_updated": "Rumah sakit diubah",
 }
 
@@ -84,7 +84,7 @@ func (s *service) CSV(ctx context.Context, q Query, by auditlog.Actor) ([]byte, 
 		return nil, 0, err
 	}
 	var buf bytes.Buffer
-	buf.WriteString("﻿") // BOM agar Excel membaca UTF-8
+	buf.WriteString("\uFEFF") // BOM agar Excel membaca UTF-8
 	w := csv.NewWriter(&buf)
 	_ = w.Write([]string{"Waktu", "Pelaku", "Jenis pelaku", "Aksi", "Kode aksi", "Keterangan", "Objek", "IP"})
 	for _, r := range rows {

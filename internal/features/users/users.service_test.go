@@ -1,0 +1,216 @@
+package users
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"medvoice-server/internal/pkg/auditlog"
+	"medvoice-server/internal/pkg/database"
+	"medvoice-server/internal/pkg/identity"
+	"medvoice-server/internal/pkg/password"
+)
+
+func init() {
+	password.Params.Memory, password.Params.Iterations, password.Params.Parallelism = 8*1024, 1, 1
+}
+
+// fakeRepo menyimpan akun di memori; metode yang tidak dipakai test tidak diimplementasikan (panic bila terpanggil).
+type fakeRepo struct {
+	Repository
+	accounts map[uuid.UUID]identity.Account
+	platform uuid.UUID
+}
+
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{accounts: map[uuid.UUID]identity.Account{}, platform: uuid.New()}
+}
+
+func (f *fakeRepo) RolesFor(_ context.Context, _ database.DBTX, clientID uuid.UUID) ([]Role, error) {
+	if clientID == f.platform {
+		return []Role{{Code: "superadmin", Rank: 3}}, nil
+	}
+	return []Role{{Code: "dokter", Rank: 1}, {Code: "admin", Rank: 2}}, nil
+}
+
+func (f *fakeRepo) RoleCatalog(context.Context) ([]Role, error) {
+	return []Role{{Code: "dokter", Label: "Dokter"}, {Code: "admin", Label: "Admin RS"}, {Code: "superadmin", Label: "Superadmin"}}, nil
+}
+
+func (f *fakeRepo) Create(_ context.Context, _ database.DBTX, a *identity.Account) error {
+	for _, x := range f.accounts {
+		if x.Email != "" && x.Email == a.Email {
+			return ErrEmailTaken
+		}
+	}
+	a.ID, a.CreatedAt = uuid.New(), time.Now()
+	f.accounts[a.ID] = *a
+	return nil
+}
+
+func (f *fakeRepo) GetInClient(_ context.Context, clientID, id uuid.UUID) (identity.Account, error) {
+	a, ok := f.accounts[id]
+	if !ok || a.ClientID != clientID {
+		return identity.Account{}, identity.ErrUserNotFound
+	}
+	return a, nil
+}
+
+func (f *fakeRepo) Get(_ context.Context, id uuid.UUID) (identity.Account, error) {
+	a, ok := f.accounts[id]
+	if !ok {
+		return identity.Account{}, identity.ErrUserNotFound
+	}
+	return a, nil
+}
+
+func (f *fakeRepo) Update(_ context.Context, a identity.Account) error {
+	f.accounts[a.ID] = a
+	return nil
+}
+
+func (f *fakeRepo) SetPasswordHash(_ context.Context, id uuid.UUID, hash string) error {
+	a := f.accounts[id]
+	a.PasswordHash = hash
+	f.accounts[id] = a
+	return nil
+}
+
+func (f *fakeRepo) CountActive(_ context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error) {
+	n := 0
+	for _, a := range f.accounts {
+		if a.ClientID == clientID && a.Role == role && a.Active && a.ID != exclude {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeRepo) List(_ context.Context, clientID uuid.UUID) ([]identity.Account, error) {
+	var out []identity.Account
+	for _, a := range f.accounts {
+		if a.ClientID == clientID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+type recorder struct{ entries []auditlog.Entry }
+
+func (r *recorder) Record(_ context.Context, _ database.DBTX, e auditlog.Entry) error {
+	r.entries = append(r.entries, e)
+	return nil
+}
+
+type limiter struct{ allow bool }
+
+func (l limiter) Allow(string, int) bool { return l.allow }
+
+func admin(clientID uuid.UUID) auditlog.Actor {
+	return auditlog.Actor{Type: auditlog.ActorUser, ID: uuid.NewString(), ClientID: clientID}
+}
+
+func TestCreateValidation(t *testing.T) {
+	repo, rec := newFakeRepo(), &recorder{}
+	svc := NewService(repo, rec, limiter{true})
+	cid := uuid.New()
+	by := admin(cid)
+	ctx := context.Background()
+
+	_, err := svc.Create(ctx, by, cid, CreateRequest{DisplayName: "A"})
+	assert.ErrorIs(t, err, ErrIdentityRequired)
+	_, err = svc.Create(ctx, by, cid, CreateRequest{DisplayName: "A", Email: "bukan-email"})
+	assert.ErrorIs(t, err, ErrEmailInvalid)
+	_, err = svc.Create(ctx, by, cid, CreateRequest{DisplayName: "A", NIP: "a b"})
+	assert.ErrorIs(t, err, ErrNIPInvalid)
+	_, err = svc.Create(ctx, by, cid, CreateRequest{DisplayName: "A", Email: "a@b.id", Role: "superadmin"})
+	assert.ErrorIs(t, err, ErrRoleInvalid, "superadmin bukan peran RS")
+	_, err = svc.Create(ctx, by, cid, CreateRequest{DisplayName: "A", Email: "a@b.id", Password: "pendek"})
+	assert.ErrorIs(t, err, ErrPasswordTooShort)
+
+	out, err := svc.Create(ctx, by, cid, CreateRequest{DisplayName: "dr. A", Email: "Dr.A@RS.ID"})
+	require.NoError(t, err)
+	assert.Equal(t, "dr.a", out.Username, "username dari bagian depan email (huruf kecil)")
+	assert.NotEmpty(t, out.TemporaryPassword, "kata sandi kosong -> dibuat acak")
+	acc := repo.accounts[out.ID]
+	assert.Equal(t, "dokter", acc.Role, "peran bawaan = terendah di RS")
+	assert.Equal(t, "dr.a", acc.SimrsUserID, "ID SIMRS bawaan = username")
+	assert.Equal(t, "dr.a@rs.id", acc.Email)
+	ok, _ := password.Verify(out.TemporaryPassword, acc.PasswordHash)
+	assert.True(t, ok)
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, "admin.user_created", rec.entries[0].Action)
+	assert.Equal(t, cid, rec.entries[0].ClientID)
+
+	_, err = svc.Create(ctx, by, cid, CreateRequest{DisplayName: "lagi", Email: "dr.a@rs.id"})
+	assert.ErrorIs(t, err, ErrEmailTaken)
+
+	sa, err := svc.Create(ctx, by, repo.platform, CreateRequest{DisplayName: "SA", Email: "sa@p.id"})
+	require.NoError(t, err, "client platform: peran bawaan superadmin")
+	assert.Equal(t, "sa.p.id", sa.Username, "bagian depan email terlalu pendek -> email utuh")
+	assert.Equal(t, "superadmin", repo.accounts[sa.ID].Role)
+}
+
+func TestUpdateProtectsSelfAndLastAdmin(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo, &recorder{}, limiter{true})
+	cid := uuid.New()
+	ctx := context.Background()
+	adminAcc := identity.Account{ID: uuid.New(), ClientID: cid, Username: "admin", Email: "admin@rs.id", Role: "admin", Active: true, SimrsUserID: "admin", DisplayName: "Admin"}
+	doc := identity.Account{ID: uuid.New(), ClientID: cid, Username: "dok", Email: "dok@rs.id", Role: "dokter", Active: true, SimrsUserID: "D-1", DisplayName: "Dok"}
+	repo.accounts[adminAcc.ID], repo.accounts[doc.ID] = adminAcc, doc
+	self := auditlog.Actor{Type: auditlog.ActorUser, ID: adminAcc.ID.String(), ClientID: cid}
+	off, on := false, true
+	dokter := "dokter"
+
+	assert.ErrorIs(t, svc.Update(ctx, self, cid, adminAcc.ID, UpdateRequest{Active: &off}), ErrCannotModifySelf)
+	assert.ErrorIs(t, svc.Update(ctx, self, cid, adminAcc.ID, UpdateRequest{Role: &dokter}), ErrCannotModifySelf)
+
+	other := admin(cid)
+	assert.ErrorIs(t, svc.Update(ctx, other, cid, adminAcc.ID, UpdateRequest{Active: &off}), ErrLastAdmin, "pengelola aktif terakhir")
+
+	name := "Dokter Baru"
+	require.NoError(t, svc.Update(ctx, self, cid, doc.ID, UpdateRequest{DisplayName: &name, Active: &on}))
+	assert.Equal(t, "Dokter Baru", repo.accounts[doc.ID].DisplayName)
+
+	empty := ""
+	assert.ErrorIs(t, svc.Update(ctx, self, cid, doc.ID, UpdateRequest{Email: &empty}), ErrIdentityRequired, "menghapus email tanpa NIP")
+
+	assert.ErrorIs(t, svc.Update(ctx, self, uuid.New(), doc.ID, UpdateRequest{DisplayName: &name}), identity.ErrUserNotFound, "pengguna RS lain = 404")
+}
+
+func TestResetAndChangePassword(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo, &recorder{}, limiter{true})
+	cid := uuid.New()
+	ctx := context.Background()
+	hash, _ := password.Hash("lama-sekali-10")
+	doc := identity.Account{ID: uuid.New(), ClientID: cid, Username: "dok", Email: "dok@rs.id", Role: "dokter", Active: true, PasswordHash: hash}
+	repo.accounts[doc.ID] = doc
+	self := auditlog.Actor{Type: auditlog.ActorUser, ID: doc.ID.String(), ClientID: cid}
+
+	_, err := svc.ResetPassword(ctx, self, cid, doc.ID, ResetRequest{})
+	assert.ErrorIs(t, err, ErrUseProfile, "kata sandi sendiri lewat profil")
+	out, err := svc.ResetPassword(ctx, admin(cid), cid, doc.ID, ResetRequest{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, out.TemporaryPassword)
+
+	err = svc.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: "salah", NewPassword: "baru-sekali-10"})
+	assert.ErrorIs(t, err, ErrWrongPassword)
+	err = svc.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: out.TemporaryPassword, NewPassword: "pendek"})
+	assert.ErrorIs(t, err, ErrPasswordTooShort)
+	err = svc.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: out.TemporaryPassword, NewPassword: out.TemporaryPassword})
+	assert.ErrorIs(t, err, ErrPasswordUnchanged)
+	require.NoError(t, svc.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: out.TemporaryPassword, NewPassword: "baru-sekali-10"}))
+	ok, _ := password.Verify("baru-sekali-10", repo.accounts[doc.ID].PasswordHash)
+	assert.True(t, ok)
+
+	limited := NewService(repo, &recorder{}, limiter{false})
+	err = limited.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: "x", NewPassword: "baru-sekali-10"})
+	assert.ErrorIs(t, err, ErrRateLimited)
+}

@@ -1,1 +1,0 @@
-DROP SCHEMA terminology CASCADE;

@@ -24,14 +24,9 @@ type Config struct {
 	// Location: zona waktu rumah sakit (TIMEZONE, bawaan Asia/Jakarta); menentukan "hari ini" pada antrean dan statistik.
 	Location  *time.Location
 	Audio     Audio
-	LLM       LLM
-	Embedding Embedding
-	Mapping   Mapping
-	STT       STT
+	AI        AI
 	Retention Retention
 	Worker    Worker
-	// VocabDir: folder vocab.txt dan drugs.txt (kosakata medis untuk STT dan validator).
-	VocabDir string
 	// UIDir: hasil build frontend untuk dilayani di /ui (kosong = tidak melayani UI).
 	UIDir string
 }
@@ -58,47 +53,22 @@ type Audio struct {
 	KeepAudio bool
 }
 
-type LLM struct {
-	Backend   string // ollama | openai (vLLM / OpenAI-compatible)
-	BaseURL   string
-	Model     string
-	APIKey    string
-	Timeout   time.Duration
-	NumCtx    int
-	MaxTokens int
-	// ExtractChunkSegments: ekstraksi per potongan transkrip (0 = sekali jalan); overlap = segmen tumpang tindih antar potongan.
-	ExtractChunkSegments int
-	ExtractChunkOverlap  int
-}
-
-type Embedding struct {
-	Model string
-	Dim   int
-	CPU   bool
-}
-
-type Mapping struct {
-	CandidatesK int
-	Translate   bool
-	Margin      float64
-}
-
-type STT struct {
-	URL      string
-	Timeout  time.Duration
-	Language string
+// AI adalah sambungan ke ai-backend (Python): STT, LLM, validator, pemetaan kode, terminologi. Semua kecerdasan ada di sana;
+// server ini hanya mengirim audio/segmen dan menyimpan hasilnya.
+type AI struct {
+	BaseURL string // mis. http://localhost:8000
+	// ServiceKey dikirim sebagai header X-AI-Service-Key; harus sama dengan AI_SERVICE_KEY di ai-backend.
+	ServiceKey string
+	Timeout    time.Duration // batas satu panggilan analisis/transkripsi (model besar bisa lama)
 }
 
 type Retention struct {
-	TranscriptDays        int
-	LowQualityRejectRatio float64
+	TranscriptDays int
 }
 
 type Worker struct {
 	Concurrency  int
 	PollInterval time.Duration
-	// GPUTimeshare: gilir VRAM, bongkar LLM saat merekam dan bongkar STT sebelum LLM bekerja.
-	GPUTimeshare bool
 }
 
 func Load() (Config, error) {
@@ -123,43 +93,17 @@ func Load() (Config, error) {
 			MaxSizeBytes: getint64("MAX_AUDIO_MB", 200) << 20,
 			KeepAudio:    getbool("KEEP_AUDIO", false),
 		},
-		LLM: LLM{
-			Backend:              getenv("LLM_BACKEND", "ollama"),
-			BaseURL:              strings.TrimRight(getenv("LLM_BASE_URL", "http://localhost:11434"), "/"),
-			Model:                os.Getenv("LLM_MODEL"),
-			APIKey:               os.Getenv("LLM_API_KEY"),
-			Timeout:              getduration("LLM_TIMEOUT", 5*time.Minute),
-			NumCtx:               getint("LLM_NUM_CTX", 8192),
-			MaxTokens:            getint("LLM_MAX_TOKENS", 2048),
-			ExtractChunkSegments: getint("EXTRACT_CHUNK_SEGMENTS", 24),
-			ExtractChunkOverlap:  getint("EXTRACT_CHUNK_OVERLAP", 4),
+		AI: AI{
+			BaseURL:    strings.TrimRight(getenv("AI_BACKEND_URL", "http://localhost:8000"), "/"),
+			ServiceKey: os.Getenv("AI_SERVICE_KEY"),
+			Timeout:    getduration("AI_TIMEOUT", 20*time.Minute),
 		},
-		Embedding: Embedding{
-			Model: getenv("EMBEDDING_MODEL", "bge-m3"),
-			Dim:   getint("EMBEDDING_DIM", 1024),
-			CPU:   getbool("EMBEDDING_CPU", true),
-		},
-		Mapping: Mapping{
-			CandidatesK: getint("MAP_CANDIDATES_K", 8),
-			Translate:   getbool("MAP_TRANSLATE", true),
-			Margin:      getfloat("MAP_MARGIN", 0.05),
-		},
-		STT: STT{
-			URL:      strings.TrimRight(getenv("STT_URL", "http://localhost:9000"), "/"),
-			Timeout:  getduration("STT_TIMEOUT", 15*time.Minute),
-			Language: getenv("STT_LANGUAGE", "id"),
-		},
-		Retention: Retention{
-			TranscriptDays:        getint("TRANSCRIPT_RETENTION_DAYS", 30),
-			LowQualityRejectRatio: getfloat("LOW_QUALITY_REJECT_RATIO", 0.3),
-		},
+		Retention: Retention{TranscriptDays: getint("TRANSCRIPT_RETENTION_DAYS", 30)},
 		Worker: Worker{
 			Concurrency:  getint("WORKER_CONCURRENCY", 2),
 			PollInterval: getduration("WORKER_POLL_INTERVAL", 2*time.Second),
-			GPUTimeshare: getbool("GPU_TIMESHARE", false),
 		},
-		VocabDir: getenv("VOCAB_DIR", "./config"),
-		UIDir:    os.Getenv("UI_DIR"),
+		UIDir: os.Getenv("UI_DIR"),
 	}
 
 	loc, err := time.LoadLocation(getenv("TIMEZONE", "Asia/Jakarta"))
@@ -178,11 +122,14 @@ func Load() (Config, error) {
 	if len(cfg.Auth.APIKeyPepper) < 16 || strings.HasPrefix(cfg.Auth.APIKeyPepper, "CHANGE_ME") {
 		missing = append(missing, "API_KEY_PEPPER (minimal 16 karakter, bukan CHANGE_ME)")
 	}
+	if len(cfg.AI.ServiceKey) < 16 || strings.HasPrefix(cfg.AI.ServiceKey, "CHANGE_ME") {
+		missing = append(missing, "AI_SERVICE_KEY (minimal 16 karakter, sama dengan ai-backend)")
+	}
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("config: env wajib belum diisi: %v", missing)
 	}
-	if cfg.LLM.Backend != "ollama" && cfg.LLM.Backend != "openai" {
-		return Config{}, fmt.Errorf("config: LLM_BACKEND harus ollama atau openai")
+	if u, err := url.Parse(cfg.AI.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return Config{}, fmt.Errorf("config: AI_BACKEND_URL harus berupa URL http(s)")
 	}
 	for _, o := range cfg.CORS.AllowedOrigins {
 		if err := ValidateOrigin(o); err != nil {
@@ -235,14 +182,6 @@ func getint(key string, def int) int {
 
 func getint64(key string, def int64) int64 {
 	v, err := strconv.ParseInt(strings.TrimSpace(os.Getenv(key)), 10, 64)
-	if err != nil {
-		return def
-	}
-	return v
-}
-
-func getfloat(key string, def float64) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(key)), 64)
 	if err != nil {
 		return def
 	}
