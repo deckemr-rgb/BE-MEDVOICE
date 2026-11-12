@@ -64,7 +64,7 @@ func (s *service) List(ctx context.Context, clientID, me uuid.UUID, q string) (L
 		if needle != "" && !strings.Contains(strings.ToLower(a.DisplayName+" "+a.Email+" "+a.NIP+" "+a.Username), needle) {
 			continue
 		}
-		items = append(items, ToUserResponse(a, me))
+		items = append(items, ToUserResponse(a, me, s.now()))
 	}
 	roles, err := s.repo.RolesFor(ctx, nil, clientID)
 	if err != nil {
@@ -134,7 +134,7 @@ func (s *service) CreateIn(ctx context.Context, db database.DBTX, by auditlog.Ac
 		simrsID = username
 	}
 	a := identity.Account{ClientID: clientID, SimrsUserID: simrsID, Username: username, PasswordHash: hash, DisplayName: norm(req.DisplayName),
-		Email: email, NIP: nip, Role: role, Title: norm(req.Title)}
+		Email: email, NIP: nip, Role: role, Title: norm(req.Title), MustChangePassword: !req.PasswordPermanent}
 	if err := s.repo.Create(ctx, db, &a); err != nil {
 		return CreatedResponse{}, err
 	}
@@ -242,8 +242,15 @@ func (s *service) ResetPassword(ctx context.Context, by auditlog.Actor, clientID
 	if err != nil {
 		return ResetResponse{}, err
 	}
-	if err := s.repo.SetPasswordHash(ctx, userID, hash); err != nil {
+	// Admin mengetahui kata sandi ini: pemilik akun wajib menggantinya. Semua token lamanya mati dan kunci akun dibuka.
+	if err := s.repo.SetPasswordHash(ctx, userID, hash, true); err != nil {
 		return ResetResponse{}, err
+	}
+	// Reset langsung oleh admin sekaligus menuntaskan permintaan "lupa kata sandi" pengguna itu yang masih tertunda.
+	if actor, err := actorUUID(by); err == nil {
+		if err := s.repo.ClosePendingReset(ctx, userID, actor, s.now()); err != nil {
+			return ResetResponse{}, err
+		}
 	}
 	e := by.Entry("admin.password_reset")
 	e.ClientID, e.Entity, e.EntityID = clientID, "users", userID.String()
@@ -263,10 +270,12 @@ func (s *service) Me(ctx context.Context, userID uuid.UUID, scoped bool) (MeResp
 		return MeResponse{}, err
 	}
 	return MeResponse{ID: m.ID, DisplayName: m.DisplayName, Username: m.Username, Client: m.ClientName, Scoped: scoped, Email: m.Email, NIP: m.NIP,
-		Role: m.Role, RoleLabel: m.RoleLabel, SimrsUserID: m.SimrsUserID, Title: m.Title, LastLoginAt: m.LastLoginAt, ConsentText: m.ConsentText}, nil
+		Role: m.Role, RoleLabel: m.RoleLabel, SimrsUserID: m.SimrsUserID, Title: m.Title, LastLoginAt: m.LastLoginAt, ConsentText: m.ConsentText,
+		MustChangePassword: m.MustChangePassword && !scoped}, nil
 }
 
 // ChangePassword: ganti kata sandi sendiri; wajib kata sandi saat ini (token yang bocor saja tidak cukup).
+// Semua token login pengguna, termasuk yang dipakai request ini, tidak berlaku lagi: klien harus login ulang.
 func (s *service) ChangePassword(ctx context.Context, by auditlog.Actor, userID uuid.UUID, req ChangePasswordRequest) error {
 	if s.limiter != nil && !s.limiter.Allow("pw:"+userID.String(), 5) {
 		return ErrRateLimited
@@ -292,7 +301,7 @@ func (s *service) ChangePassword(ctx context.Context, by auditlog.Actor, userID 
 	if err != nil {
 		return err
 	}
-	if err := s.repo.SetPasswordHash(ctx, userID, hash); err != nil {
+	if err := s.repo.SetPasswordHash(ctx, userID, hash, false); err != nil {
 		return err
 	}
 	e := by.Entry("user.password_changed")
@@ -317,12 +326,20 @@ func (s *service) FindForLogin(ctx context.Context, ident, clientName string) ([
 	return s.repo.FindForLogin(ctx, ident, clientName)
 }
 
-func (s *service) GetAccount(ctx context.Context, id uuid.UUID) (identity.Account, error) {
-	return s.repo.Get(ctx, id)
+func (s *service) AccountForToken(ctx context.Context, id, jti uuid.UUID) (identity.Account, bool, error) {
+	return s.repo.GetForToken(ctx, id, jti)
 }
 
 func (s *service) RecordLoginSuccess(ctx context.Context, id uuid.UUID, at time.Time) error {
 	return s.repo.RecordLogin(ctx, id, at)
+}
+
+func (s *service) RecordLoginFailure(ctx context.Context, id uuid.UUID, max int, lock time.Duration, at time.Time) (*time.Time, error) {
+	return s.repo.RecordLoginFailure(ctx, id, max, lock, at)
+}
+
+func (s *service) RevokeToken(ctx context.Context, userID, jti uuid.UUID, expiresAt time.Time) error {
+	return s.repo.RevokeToken(ctx, userID, jti, expiresAt)
 }
 
 func (s *service) UpsertSimrsUser(ctx context.Context, clientID uuid.UUID, simrsUserID, displayName string) (uuid.UUID, error) {

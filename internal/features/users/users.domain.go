@@ -48,8 +48,22 @@ type Repository interface {
 	// Create mengisi ID dan CreatedAt. db boleh transaksi pemanggil (pembuatan RS + admin pertamanya).
 	Create(ctx context.Context, db database.DBTX, a *identity.Account) error
 	Update(ctx context.Context, a identity.Account) error
-	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error
+	// GetForToken: akun + apakah token ber-jti ini sudah dicabut (satu query per request terautentikasi).
+	GetForToken(ctx context.Context, id, jti uuid.UUID) (identity.Account, bool, error)
+	// SetPasswordHash juga menaikkan token_version (semua token lama mati) dan membuka kunci akun.
+	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, mustChange bool) error
+	// RecordLogin mencatat login berhasil dan mengosongkan hitungan gagal.
 	RecordLogin(ctx context.Context, id uuid.UUID, at time.Time) error
+	// RecordLoginFailure mengembalikan waktu kunci bila kegagalan ini mengunci akun (nil = belum terkunci).
+	RecordLoginFailure(ctx context.Context, id uuid.UUID, max int, lock time.Duration, at time.Time) (*time.Time, error)
+	RevokeToken(ctx context.Context, userID, jti uuid.UUID, expiresAt time.Time) error
+	// Unlock mengosongkan hitungan gagal login dan kunci akun pengguna RS ini.
+	Unlock(ctx context.Context, clientID, id uuid.UUID) error
+	// Permintaan reset kata sandi (lihat users.reset.go).
+	CreateResetRequest(ctx context.Context, userID uuid.UUID, now, expiredBefore time.Time) (bool, error)
+	ListResetRequests(ctx context.Context, clientID uuid.UUID, status string) ([]ResetEntry, error)
+	DecideResetRequest(ctx context.Context, clientID, id uuid.UUID, d ResetDecision, record func(db database.DBTX, q ResetEntry) error) (ResetEntry, error)
+	ClosePendingReset(ctx context.Context, userID, by uuid.UUID, now time.Time) error
 	// CountActive menghitung pengguna aktif berperan role di RS, tanpa exclude.
 	CountActive(ctx context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error)
 	// RolesFor: peran yang sah untuk client ini menurut cakupannya, urut dari terendah. db boleh transaksi pemanggil
@@ -75,6 +89,13 @@ type Service interface {
 	CreateIn(ctx context.Context, db database.DBTX, by auditlog.Actor, clientID uuid.UUID, req CreateRequest) (CreatedResponse, error)
 	Update(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID, req UpdateRequest) error
 	ResetPassword(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID, req ResetRequest) (ResetResponse, error)
+	Get(ctx context.Context, clientID, userID, me uuid.UUID) (UserResponse, error)
+	Unlock(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID) error
+	// Lupa kata sandi: diajukan tanpa login, diputuskan admin RS atau superadmin.
+	RequestPasswordReset(ctx context.Context, ip string, req PasswordResetRequest) error
+	ListResetRequests(ctx context.Context, clientID uuid.UUID, status string) (ResetRequestListResponse, error)
+	ApproveResetRequest(ctx context.Context, by auditlog.Actor, clientID, requestID uuid.UUID) (ResetResponse, error)
+	RejectResetRequest(ctx context.Context, by auditlog.Actor, clientID, requestID uuid.UUID, req RejectResetRequest) error
 	Me(ctx context.Context, userID uuid.UUID, scoped bool) (MeResponse, error)
 	ChangePassword(ctx context.Context, by auditlog.Actor, userID uuid.UUID, req ChangePasswordRequest) error
 	EnsureHospital(ctx context.Context, id uuid.UUID) error
@@ -82,8 +103,10 @@ type Service interface {
 
 	// Dipakai fitur auth (lewat interface di sisi auth).
 	FindForLogin(ctx context.Context, ident, clientName string) ([]identity.Account, error)
-	GetAccount(ctx context.Context, id uuid.UUID) (identity.Account, error)
+	AccountForToken(ctx context.Context, id, jti uuid.UUID) (identity.Account, bool, error)
 	RecordLoginSuccess(ctx context.Context, id uuid.UUID, at time.Time) error
+	RecordLoginFailure(ctx context.Context, id uuid.UUID, max int, lock time.Duration, at time.Time) (*time.Time, error)
+	RevokeToken(ctx context.Context, userID, jti uuid.UUID, expiresAt time.Time) error
 	// Dipakai fitur consult saat kunci API membuat sesi atas nama dokter SIMRS.
 	UpsertSimrsUser(ctx context.Context, clientID uuid.UUID, simrsUserID, displayName string) (uuid.UUID, error)
 }

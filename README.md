@@ -81,6 +81,23 @@ Tanpa `make` (PowerShell): `docker compose up -d --wait postgres`, lalu muat `.e
 Tanpa seed: `go run ./cmd/admin create-superadmin "Nama" -email x@y.id` (kata sandi dari env `ADMIN_PASSWORD` atau
 dibuat acak dan ditampilkan sekali), lalu buat RS lewat `POST /api/v1/platform/hospitals`.
 
+Aturan sesi login:
+
+- **Kata sandi sementara wajib diganti.** Akun yang kata sandinya dipasang orang lain (admin, reset, `cmd/admin`) login
+  dengan `must_change_password: true`; sampai `POST /me/password` berhasil, endpoint selain `/me`, `/me/password`, dan
+  `/auth/logout` menjawab 403 `AUTH_PASSWORD_CHANGE_REQUIRED`. Akun dari `cmd/seed` dikecualikan.
+- **Ganti/reset kata sandi mematikan semua token login** pengguna itu (termasuk token yang dipakai saat mengganti):
+  klien harus login ulang.
+- **`POST /auth/logout`** mencabut token yang dipakai request itu saja.
+- **Kunci akun**: gagal login `LOGIN_MAX_FAILURES` kali berturut-turut (bawaan 5) mengunci akun selama
+  `LOGIN_LOCK_DURATION` (bawaan 15 menit) dengan 429 `AUTH_ACCOUNT_LOCKED`; admin membukanya lewat
+  `POST /admin/users/{id}/unlock` (kata sandi tetap) atau reset kata sandi.
+- **Lupa kata sandi**: `POST /auth/password-reset-requests` `{username}` dari halaman login (tanpa login, selalu 202).
+  Tidak ada tautan atau token yang dikirim: admin RS melihatnya di `GET /admin/users/password-reset-requests`,
+  memverifikasi identitas pemohon di luar sistem, lalu `.../{rid}/approve` (kata sandi sementara tampil sekali) atau
+  `.../{rid}/reject` `{note}`. Permintaan lebih dari 24 jam tidak bisa disetujui. Superadmin memakai jalur yang sama di
+  bawah `/platform/hospitals/{hid}/users`.
+
 ## 4. Alur API singkat
 
 Semua respons berbentuk `{"data": ...}` atau `{"error": {"code","message","request_id"}}`. Prefix `/api/v1`.

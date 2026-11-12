@@ -54,10 +54,12 @@ func newRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicl
 	}
 
 	v1 := r.Group("/api/v1") // publik: login, WebSocket pratinjau (autentikasi lewat pesan pertama)
-	authed := v1.Group("", middleware.Authenticate(a.auth, a.origins, a.limiter))
+	// Kata sandi sementara: hanya profil, ganti kata sandi, dan logout yang boleh sampai pengguna menggantinya.
+	authed := v1.Group("", middleware.Authenticate(a.auth, a.origins, a.limiter),
+		middleware.RequirePasswordChanged("/api/v1/me", "/api/v1/me/password", "/api/v1/auth/logout"))
 
-	auth.RegisterRoutes(v1, auth.NewHandler(a.auth))
-	users.RegisterRoutes(authed, users.NewHandler(a.users))
+	auth.RegisterRoutes(v1, authed, auth.NewHandler(a.auth))
+	users.RegisterRoutes(v1, authed, users.NewHandler(a.users))
 	tenant.RegisterRoutes(authed, tenant.NewHandler(a.tenant))
 	consult.RegisterRoutes(authed, consult.NewHandler(a.consult))
 	consult.RegisterLiveRoutes(v1, consult.NewLiveHandler(a.consult, ai, a.auth, a.origins, a.limiter))

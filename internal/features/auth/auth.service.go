@@ -57,19 +57,42 @@ func (s *service) Login(ctx context.Context, req LoginRequest, ip string) (Token
 		return TokenResponse{}, s.loginFailed(ctx, uuid.Nil, ident, ip)
 	}
 	acc := accounts[0]
+	now := s.now()
+	// Terkunci: ditolak tanpa memeriksa kata sandi, jadi tebakan yang benar pun tidak lolos selama masa kunci.
+	if acc.LockedAt(now) {
+		if err := s.loginFailed(ctx, acc.ClientID, ident, ip); !errors.Is(err, ErrInvalidCredentials) {
+			return TokenResponse{}, err
+		}
+		return TokenResponse{}, ErrAccountLocked
+	}
 	ok, err := password.Verify(req.Password, acc.PasswordHash)
 	if err != nil {
 		return TokenResponse{}, fmt.Errorf("auth: verifikasi password: %w", err)
 	}
 	if !ok {
 		// Akun dikenal tapi kata sandi salah -> tercatat di RS-nya (admin RS bisa melihat percobaan masuk yang gagal).
-		return TokenResponse{}, s.loginFailed(ctx, acc.ClientID, ident, ip)
+		failed := s.loginFailed(ctx, acc.ClientID, ident, ip)
+		if !errors.Is(failed, ErrInvalidCredentials) || s.Config.LoginMaxFailures <= 0 {
+			return TokenResponse{}, failed
+		}
+		until, err := s.Users.RecordLoginFailure(ctx, acc.ID, s.Config.LoginMaxFailures, s.Config.LoginLockDuration, now)
+		if err != nil {
+			return TokenResponse{}, err
+		}
+		if until == nil {
+			return TokenResponse{}, failed
+		}
+		e := auditlog.Entry{ClientID: acc.ClientID, ActorType: auditlog.ActorUser, ActorID: acc.ID.String(), Action: "auth.account_locked",
+			Entity: "users", EntityID: acc.ID.String(), IP: ip, After: map[string]any{"failures": s.Config.LoginMaxFailures}}
+		if err := s.Audit.Record(ctx, nil, e); err != nil {
+			return TokenResponse{}, err
+		}
+		return TokenResponse{}, ErrAccountLocked
 	}
 	client, err := s.Clients.GetClient(ctx, acc.ClientID)
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	now := s.now()
 	if err := s.Users.RecordLoginSuccess(ctx, acc.ID, now); err != nil {
 		return TokenResponse{}, err
 	}
@@ -77,7 +100,7 @@ func (s *service) Login(ctx context.Context, req LoginRequest, ip string) (Token
 	if client.SessionMinutes != nil { // masa sesi per RS (Pengaturan > Keamanan) atau bawaan server
 		ttl = time.Duration(*client.SessionMinutes) * time.Minute
 	}
-	signed, exp, err := s.Tokens.Issue(token.Claims{UserID: acc.ID, ClientID: acc.ClientID}, ttl)
+	signed, exp, err := s.Tokens.Issue(token.Claims{UserID: acc.ID, ClientID: acc.ClientID, Version: acc.TokenVersion}, ttl)
 	if err != nil {
 		return TokenResponse{}, err
 	}
@@ -85,7 +108,21 @@ func (s *service) Login(ctx context.Context, req LoginRequest, ip string) (Token
 	if err := s.Audit.Record(ctx, nil, e); err != nil {
 		return TokenResponse{}, err
 	}
-	return TokenResponse{AccessToken: signed, TokenType: "Bearer", ExpiresIn: int(exp.Sub(now).Seconds())}, nil
+	return TokenResponse{AccessToken: signed, TokenType: "Bearer", ExpiresIn: int(exp.Sub(now).Seconds()),
+		MustChangePassword: acc.MustChangePassword}, nil
+}
+
+func (s *service) Logout(ctx context.Context, p middleware.Principal) error {
+	if !p.IsUser() {
+		return ErrUserLoginRequired
+	}
+	if p.TokenID != uuid.Nil { // token lama tanpa jti tidak bisa dicabut satu per satu; ia tetap mati saat kedaluwarsa
+		if err := s.Users.RevokeToken(ctx, p.UserID, p.TokenID, p.TokenExpiresAt); err != nil {
+			return err
+		}
+	}
+	e := auditlog.Entry{ClientID: p.ClientID, ActorType: auditlog.ActorUser, ActorID: p.UserID.String(), Action: "auth.logout", IP: p.IP}
+	return s.Audit.Record(ctx, nil, e)
 }
 
 func (s *service) loginFailed(ctx context.Context, clientID uuid.UUID, ident, ip string) error {
@@ -115,14 +152,20 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 	if err != nil {
 		return middleware.Principal{}, ErrUnauthenticated
 	}
-	acc, err := s.Users.GetAccount(ctx, claims.UserID)
+	acc, revoked, err := s.Users.AccountForToken(ctx, claims.UserID, claims.ID)
 	if err != nil {
 		if errors.Is(err, identity.ErrUserNotFound) {
 			return middleware.Principal{}, ErrUnauthenticated
 		}
 		return middleware.Principal{}, err
 	}
-	if !acc.Active || acc.ClientID != claims.ClientID {
+	if !acc.Active || acc.ClientID != claims.ClientID || revoked {
+		return middleware.Principal{}, ErrUnauthenticated
+	}
+	// Token login mati begitu kata sandi berubah. Token widget (satu sesi, berumur pendek, diterbitkan lewat kunci API
+	// untuk dokter SIMRS tanpa kata sandi) tidak membawa versi.
+	widget := claims.SessionID != uuid.Nil
+	if !widget && claims.Version != acc.TokenVersion {
 		return middleware.Principal{}, ErrUnauthenticated
 	}
 	client, err := s.Clients.GetClient(ctx, acc.ClientID)
@@ -135,7 +178,10 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 	if !client.Active {
 		return middleware.Principal{}, ErrUnauthenticated
 	}
-	return principalFor(client, middleware.KindUser, acc, claims.SessionID, cred.IP), nil
+	p := principalFor(client, middleware.KindUser, acc, claims.SessionID, cred.IP)
+	p.TokenID, p.TokenExpiresAt = claims.ID, claims.ExpiresAt
+	p.MustChangePassword = acc.MustChangePassword && !widget
+	return p, nil
 }
 
 func principalFor(c identity.Client, kind string, a identity.Account, scope uuid.UUID, ip string) middleware.Principal {

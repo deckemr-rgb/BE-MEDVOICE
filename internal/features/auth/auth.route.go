@@ -1,8 +1,14 @@
 package auth
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/gin-gonic/gin"
 
-// RegisterRoutes mendaftarkan endpoint autentikasi pada grup publik (tanpa Authenticate).
-func RegisterRoutes(public *gin.RouterGroup, h *Handler) {
+	"medvoice-server/internal/pkg/middleware"
+)
+
+// RegisterRoutes mendaftarkan login pada grup publik (tanpa Authenticate) dan logout pada grup yang sudah memakai
+// middleware.Authenticate.
+func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	public.POST("/auth/login", h.Login)
+	authed.POST("/auth/logout", middleware.RequireUser(), h.Logout)
 }

@@ -39,6 +39,9 @@ type Auth struct {
 	// APIKeyPepper: rahasia HMAC untuk hash kunci API dan turunan rahasia webhook per RS.
 	APIKeyPepper    string
 	LoginRatePerMin int
+	// LoginMaxFailures: gagal login berturut-turut per akun sebelum dikunci selama LoginLockDuration. 0 = tanpa kunci.
+	LoginMaxFailures  int
+	LoginLockDuration time.Duration
 }
 
 type CORS struct {
@@ -85,6 +88,9 @@ func Load() (Config, error) {
 			WidgetTokenTTL:  getduration("WIDGET_TOKEN_TTL", time.Hour),
 			APIKeyPepper:    os.Getenv("API_KEY_PEPPER"),
 			LoginRatePerMin: getint("LOGIN_RATE_PER_MIN", 10),
+
+			LoginMaxFailures:  getint("LOGIN_MAX_FAILURES", 5),
+			LoginLockDuration: getduration("LOGIN_LOCK_DURATION", 15*time.Minute),
 		},
 		CORS:           CORS{AllowedOrigins: getlist("CORS_ALLOWED_ORIGINS")},
 		TrustedProxies: getlist("TRUSTED_PROXIES"),
@@ -135,6 +141,9 @@ func Load() (Config, error) {
 		if err := ValidateOrigin(o); err != nil {
 			return Config{}, fmt.Errorf("config: CORS_ALLOWED_ORIGINS: %w", err)
 		}
+	}
+	if cfg.Auth.LoginMaxFailures < 0 || (cfg.Auth.LoginMaxFailures > 0 && cfg.Auth.LoginLockDuration <= 0) {
+		return Config{}, fmt.Errorf("config: LOGIN_MAX_FAILURES tidak boleh negatif dan LOGIN_LOCK_DURATION harus positif")
 	}
 	if cfg.Worker.Concurrency < 1 {
 		return Config{}, fmt.Errorf("config: WORKER_CONCURRENCY minimal 1")

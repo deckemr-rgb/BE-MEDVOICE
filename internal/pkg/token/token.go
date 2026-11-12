@@ -20,11 +20,17 @@ type Claims struct {
 	UserID    uuid.UUID
 	ClientID  uuid.UUID
 	SessionID uuid.UUID
+	// Version: versi token akun saat token diterbitkan; berubah setiap kata sandi diganti (token lama mati).
+	Version int
+	// ID (klaim jti) dan ExpiresAt diisi Issue dan dibaca Parse; dipakai untuk mencabut satu token saat logout.
+	ID        uuid.UUID
+	ExpiresAt time.Time
 }
 
 type jwtClaims struct {
 	ClientID  string `json:"cid"`
 	SessionID string `json:"sid,omitempty"`
+	Version   int    `json:"ver,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -50,6 +56,7 @@ func (m *Manager) Issue(c Claims, ttl time.Duration) (string, time.Time, error) 
 	exp := now.Add(ttl)
 	jc := jwtClaims{
 		ClientID: c.ClientID.String(),
+		Version:  c.Version,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.issuer,
 			Subject:   c.UserID.String(),
@@ -89,7 +96,12 @@ func (m *Manager) Parse(raw string) (Claims, error) {
 	if err != nil {
 		return Claims{}, ErrInvalid
 	}
-	out := Claims{UserID: uid, ClientID: cid}
+	// Token lama tanpa jti tetap sah, hanya tidak bisa dicabut satu per satu.
+	jti, _ := uuid.Parse(jc.ID)
+	out := Claims{UserID: uid, ClientID: cid, Version: jc.Version, ID: jti}
+	if jc.ExpiresAt != nil {
+		out.ExpiresAt = jc.ExpiresAt.Time
+	}
 	if jc.SessionID != "" {
 		if out.SessionID, err = uuid.Parse(jc.SessionID); err != nil {
 			return Claims{}, ErrInvalid

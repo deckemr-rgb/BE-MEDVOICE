@@ -89,6 +89,7 @@ func (h *Handler) List(c *gin.Context) {
 //
 //	@Summary		Buat pengguna
 //	@Description	Kata sandi kosong dibuat acak dan ditampilkan SEKALI di respons. Login memakai email atau NIP (salah satu wajib).
+//	@Description	Pengguna wajib mengganti kata sandi itu saat login pertama (must_change_password).
 //	@Tags			users
 //	@Accept			json
 //	@Produce		json
@@ -155,6 +156,8 @@ func (h *Handler) Update(c *gin.Context) {
 //
 //	@Summary		Atur ulang kata sandi pengguna
 //	@Description	Kata sandi kosong dibuat acak dan ditampilkan SEKALI. Kata sandi sendiri diganti lewat POST /me/password.
+//	@Description	Semua sesi login pengguna berakhir, kunci akun dibuka, permintaan lupa kata sandi yang tertunda dituntaskan,
+//	@Description	dan pengguna wajib mengganti kata sandi saat login berikutnya.
 //	@Tags			users
 //	@Accept			json
 //	@Produce		json
@@ -207,7 +210,8 @@ func (h *Handler) Me(c *gin.Context) {
 // ChangePassword godoc
 //
 //	@Summary		Ganti kata sandi sendiri
-//	@Description	Wajib kata sandi saat ini. Token widget ditolak. Dibatasi 5 percobaan per menit.
+//	@Description	Wajib kata sandi saat ini. Token widget ditolak. Dibatasi 5 percobaan per menit. Setelah berhasil, SEMUA token
+//	@Description	login pengguna (termasuk yang dipakai request ini) tidak berlaku lagi: login ulang dengan kata sandi baru.
 //	@Tags			users
 //	@Accept			json
 //	@Produce		json

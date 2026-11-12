@@ -136,6 +136,11 @@ definitions:
       expires_in:
         example: 28800
         type: integer
+      must_change_password:
+        description: |-
+          MustChangePassword true: kata sandi masih sementara. Sebelum diganti (POST /me/password, lalu login ulang),
+          endpoint lain menjawab 403 AUTH_PASSWORD_CHANGE_REQUIRED.
+        type: boolean
       token_type:
         example: Bearer
         type: string
@@ -1101,6 +1106,7 @@ definitions:
         type: string
       password:
         description: Password kosong = dibuat acak dan ditampilkan SEKALI di respons.
+          Pengguna wajib menggantinya saat login pertama.
         maxLength: 200
         type: string
       role:
@@ -1172,6 +1178,10 @@ definitions:
         type: string
       last_login_at:
         type: string
+      must_change_password:
+        description: 'MustChangePassword true: semua endpoint selain profil, ganti
+          kata sandi, dan logout ditolak (AUTH_PASSWORD_CHANGE_REQUIRED).'
+        type: boolean
       nip:
         type: string
       role:
@@ -1187,11 +1197,81 @@ definitions:
       username:
         type: string
     type: object
+  users.PasswordResetRequest:
+    properties:
+      client:
+        description: 'Client opsional: nama RS untuk mempersempit pencarian.'
+        maxLength: 60
+        type: string
+      username:
+        description: 'Username: email atau NIP (nama pengguna juga diterima), sama
+          seperti saat login.'
+        example: budi@rs-contoh.id
+        maxLength: 200
+        type: string
+    required:
+    - username
+    type: object
+  users.RejectResetRequest:
+    properties:
+      note:
+        example: identitas pemohon tidak dapat diverifikasi
+        maxLength: 200
+        type: string
+    required:
+    - note
+    type: object
   users.ResetRequest:
     properties:
       password:
-        description: Password kosong = dibuat acak dan ditampilkan SEKALI di respons.
+        description: |-
+          Password kosong = dibuat acak dan ditampilkan SEKALI di respons. Pengguna wajib menggantinya saat login berikutnya;
+          semua sesi login pengguna itu berakhir dan kunci akun dibuka.
         maxLength: 200
+        type: string
+    type: object
+  users.ResetRequestListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/users.ResetRequestResponse'
+        type: array
+      total:
+        type: integer
+    type: object
+  users.ResetRequestResponse:
+    properties:
+      decided_at:
+        type: string
+      decided_by_name:
+        type: string
+      display_name:
+        type: string
+      email:
+        type: string
+      expired:
+        description: 'Expired: masih pending tetapi sudah lewat 24 jam; tidak bisa
+          disetujui, hanya ditolak.'
+        type: boolean
+      id:
+        type: string
+      nip:
+        type: string
+      note:
+        type: string
+      requested_at:
+        type: string
+      role:
+        type: string
+      status:
+        enum:
+        - pending
+        - approved
+        - rejected
+        type: string
+      user_id:
+        type: string
+      username:
         type: string
     type: object
   users.ResetResponse:
@@ -1241,6 +1321,14 @@ definitions:
         type: boolean
       last_login_at:
         type: string
+      locked_until:
+        description: LockedUntil terisi hanya selama akun terkunci karena gagal login
+          berulang (reset kata sandi membukanya).
+        type: string
+      must_change_password:
+        description: 'MustChangePassword: masih memakai kata sandi sementara dari
+          admin.'
+        type: boolean
       nip:
         type: string
       role:
@@ -1763,8 +1851,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Kata sandi kosong dibuat acak dan ditampilkan SEKALI di respons.
-        Login memakai email atau NIP (salah satu wajib).
+      description: |-
+        Kata sandi kosong dibuat acak dan ditampilkan SEKALI di respons. Login memakai email atau NIP (salah satu wajib).
+        Pengguna wajib mengganti kata sandi itu saat login pertama (must_change_password).
       parameters:
       - description: Pengguna
         in: body
@@ -1808,6 +1897,39 @@ paths:
       tags:
       - users
   /api/v1/admin/users/{id}:
+    get:
+      parameters:
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.UserResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Detail pengguna
+      tags:
+      - users
     put:
       consumes:
       - application/json
@@ -1866,8 +1988,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Kata sandi kosong dibuat acak dan ditampilkan SEKALI. Kata sandi
-        sendiri diganti lewat POST /me/password.
+      description: |-
+        Kata sandi kosong dibuat acak dan ditampilkan SEKALI. Kata sandi sendiri diganti lewat POST /me/password.
+        Semua sesi login pengguna berakhir, kunci akun dibuka, permintaan lupa kata sandi yang tertunda dituntaskan,
+        dan pengguna wajib mengganti kata sandi saat login berikutnya.
       parameters:
       - description: ID pengguna (UUID)
         in: path
@@ -1906,13 +2030,195 @@ paths:
       summary: Atur ulang kata sandi pengguna
       tags:
       - users
+  /api/v1/admin/users/{id}/unlock:
+    post:
+      description: Membuka akun yang terkunci karena gagal login berulang tanpa mengubah
+        kata sandinya.
+      parameters:
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buka kunci akun
+      tags:
+      - users
+  /api/v1/admin/users/password-reset-requests:
+    get:
+      description: 'Bawaan hanya yang pending, terlama dulu. Superadmin: /platform/hospitals/{hid}/users/password-reset-requests.'
+      parameters:
+      - description: pending (bawaan) | approved | rejected | all
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ResetRequestListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar permintaan reset kata sandi
+      tags:
+      - users
+  /api/v1/admin/users/password-reset-requests/{rid}/approve:
+    post:
+      description: |-
+        Memasang kata sandi sementara acak yang tampil SEKALI di respons; pemilik akun wajib menggantinya saat login.
+        Semua sesi login pemilik akun berakhir dan kunci akun dibuka. Permintaan lebih dari 24 jam ditolak (409).
+      parameters:
+      - description: ID permintaan (UUID)
+        in: path
+        name: rid
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ResetResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Setujui permintaan reset kata sandi
+      tags:
+      - users
+  /api/v1/admin/users/password-reset-requests/{rid}/reject:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID permintaan (UUID)
+        in: path
+        name: rid
+        required: true
+        type: string
+      - description: Alasan penolakan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.RejectResetRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Tolak permintaan reset kata sandi
+      tags:
+      - users
   /api/v1/auth/login:
     post:
       consumes:
       - application/json
       description: |-
         Menukar email/NIP/username + kata sandi dengan token akses (JWT). Masa berlaku mengikuti pengaturan RS
-        (session_minutes) atau bawaan server. Dibatasi per IP (LOGIN_RATE_PER_MIN).
+        (session_minutes) atau bawaan server. Dibatasi per IP (LOGIN_RATE_PER_MIN). Setelah gagal berturut-turut
+        (LOGIN_MAX_FAILURES) akun dikunci sementara: 429 AUTH_ACCOUNT_LOCKED sampai masa kunci habis atau admin
+        mereset kata sandi. `must_change_password` true = kata sandi sementara wajib diganti dulu.
       parameters:
       - description: Kredensial
         in: body
@@ -1942,7 +2248,7 @@ paths:
                   $ref: '#/definitions/response.ErrorBody'
               type: object
         "429":
-          description: Too Many Requests
+          description: RATE_LIMITED atau AUTH_ACCOUNT_LOCKED
           schema:
             allOf:
             - $ref: '#/definitions/response.Envelope'
@@ -1951,6 +2257,98 @@ paths:
                   $ref: '#/definitions/response.ErrorBody'
               type: object
       summary: Login pengguna
+      tags:
+      - auth
+  /api/v1/auth/logout:
+    post:
+      description: |-
+        Mencabut token yang dipakai request ini; setelah itu token tersebut ditolak (401). Token lain milik
+        pengguna yang sama (perangkat lain) tetap berlaku.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Logout
+      tags:
+      - auth
+  /api/v1/auth/password-reset-requests:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Dari halaman login, tanpa autentikasi. Jawaban selalu 202 baik akun dikenal maupun tidak. Permintaan
+        masuk ke daftar admin RS; admin memverifikasi identitas pemohon di luar sistem lalu menyetujui (kata sandi
+        sementara diberikan admin kepada pemohon) atau menolak. Dibatasi 5 pengajuan per menit per IP.
+      parameters:
+      - description: Identitas login
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.PasswordResetRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      summary: Ajukan reset kata sandi (lupa kata sandi)
       tags:
       - auth
   /api/v1/jobs/{id}:
@@ -2011,8 +2409,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Wajib kata sandi saat ini. Token widget ditolak. Dibatasi 5 percobaan
-        per menit.
+      description: |-
+        Wajib kata sandi saat ini. Token widget ditolak. Dibatasi 5 percobaan per menit. Setelah berhasil, SEMUA token
+        login pengguna (termasuk yang dipakai request ini) tidak berlaku lagi: login ulang dengan kata sandi baru.
       parameters:
       - description: Kata sandi lama dan baru
         in: body
@@ -2147,6 +2546,472 @@ paths:
       security:
       - BearerAuth: []
       summary: Ubah status/batas rumah sakit
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users:
+    get:
+      description: Sama dengan GET /admin/users, untuk RS pilihan. Memuat `locked_until`
+        dan `must_change_password` tiap pengguna.
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: cari nama/email/NIP/username
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ListResponse'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: HOSPITAL_NOT_FOUND
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar pengguna sebuah RS (superadmin)
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      description: Sama dengan POST /admin/users. Kata sandi kosong dibuat acak dan
+        ditampilkan SEKALI; pengguna wajib menggantinya saat login pertama.
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: Pengguna
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.CreateRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.CreatedResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buat pengguna di sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users/{id}:
+    get:
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.UserResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Detail pengguna sebuah RS (superadmin)
+      tags:
+      - platform
+    put:
+      consumes:
+      - application/json
+      description: 'Sama dengan PUT /admin/users/{id}: hanya field yang dikirim yang
+        berubah; pengelola aktif terakhir RS tidak dapat diturunkan atau dinonaktifkan.'
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.UpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah pengguna sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users/{id}/reset-password:
+    post:
+      consumes:
+      - application/json
+      description: 'Sama dengan POST /admin/users/{id}/reset-password: semua sesi
+        login pengguna berakhir, kunci akun dibuka, dan ia wajib mengganti kata sandi
+        saat login.'
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Kata sandi baru (opsional)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.ResetRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ResetResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Atur ulang kata sandi pengguna sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users/{id}/unlock:
+    post:
+      description: Membuka akun yang terkunci karena gagal login berulang tanpa mengubah
+        kata sandinya.
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buka kunci akun pengguna sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users/password-reset-requests:
+    get:
+      description: Bawaan hanya yang pending, terlama dulu.
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: pending (bawaan) | approved | rejected | all
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ResetRequestListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar permintaan reset kata sandi sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users/password-reset-requests/{rid}/approve:
+    post:
+      description: Kata sandi sementara acak tampil SEKALI di respons. Permintaan
+        lebih dari 24 jam ditolak (409 USER_RESET_REQUEST_EXPIRED).
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID permintaan (UUID)
+        in: path
+        name: rid
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.ResetResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Setujui permintaan reset kata sandi sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/users/password-reset-requests/{rid}/reject:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID permintaan (UUID)
+        in: path
+        name: rid
+        required: true
+        type: string
+      - description: Alasan penolakan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.RejectResetRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Tolak permintaan reset kata sandi sebuah RS (superadmin)
       tags:
       - platform
   /api/v1/platform/system:

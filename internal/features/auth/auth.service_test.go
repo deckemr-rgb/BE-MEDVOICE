@@ -26,6 +26,16 @@ func init() {
 type fakeUsers struct {
 	accounts []identity.Account
 	logins   []uuid.UUID
+	revoked  map[uuid.UUID]time.Time
+}
+
+func (f *fakeUsers) find(id uuid.UUID) *identity.Account {
+	for i := range f.accounts {
+		if f.accounts[i].ID == id {
+			return &f.accounts[i]
+		}
+	}
+	return nil
 }
 
 func (f *fakeUsers) FindForLogin(_ context.Context, ident, client string) ([]identity.Account, error) {
@@ -38,17 +48,43 @@ func (f *fakeUsers) FindForLogin(_ context.Context, ident, client string) ([]ide
 	return out, nil
 }
 
-func (f *fakeUsers) GetAccount(_ context.Context, id uuid.UUID) (identity.Account, error) {
-	for _, a := range f.accounts {
-		if a.ID == id {
-			return a, nil
-		}
+func (f *fakeUsers) AccountForToken(_ context.Context, id, jti uuid.UUID) (identity.Account, bool, error) {
+	a := f.find(id)
+	if a == nil {
+		return identity.Account{}, false, identity.ErrUserNotFound
 	}
-	return identity.Account{}, identity.ErrUserNotFound
+	_, revoked := f.revoked[jti]
+	return *a, revoked, nil
 }
 
 func (f *fakeUsers) RecordLoginSuccess(_ context.Context, id uuid.UUID, _ time.Time) error {
 	f.logins = append(f.logins, id)
+	if a := f.find(id); a != nil {
+		a.FailedLogins, a.LockedUntil = 0, nil
+	}
+	return nil
+}
+
+// RecordLoginFailure meniru repository: kegagalan ke-max mengunci akun dan mengulang hitungan.
+func (f *fakeUsers) RecordLoginFailure(_ context.Context, id uuid.UUID, max int, lock time.Duration, at time.Time) (*time.Time, error) {
+	a := f.find(id)
+	if a == nil {
+		return nil, identity.ErrUserNotFound
+	}
+	if a.FailedLogins+1 >= max {
+		until := at.Add(lock)
+		a.FailedLogins, a.LockedUntil = 0, &until
+		return &until, nil
+	}
+	a.FailedLogins++
+	return nil, nil
+}
+
+func (f *fakeUsers) RevokeToken(_ context.Context, _, jti uuid.UUID, exp time.Time) error {
+	if f.revoked == nil {
+		f.revoked = map[uuid.UUID]time.Time{}
+	}
+	f.revoked[jti] = exp
 	return nil
 }
 
@@ -112,7 +148,8 @@ func setup(t *testing.T, allow bool) *fixture {
 	f := &fixture{users: &fakeUsers{accounts: []identity.Account{doctor}}, clients: &fakeClients{clients: map[uuid.UUID]identity.Client{client.ID: client}, keys: map[string]uuid.UUID{h: client.ID}},
 		audit: &recorder{}, tokens: tokens, keys: keys, doctor: doctor, client: client, rawKey: raw}
 	svc, err := NewService(Deps{Users: f.users, Clients: f.clients, Tokens: tokens, Keys: keys, Audit: f.audit, Limiter: limiter{allow},
-		Config: config.Auth{AccessTokenTTL: 8 * time.Hour, WidgetTokenTTL: time.Hour, LoginRatePerMin: 10}})
+		Config: config.Auth{AccessTokenTTL: 8 * time.Hour, WidgetTokenTTL: time.Hour, LoginRatePerMin: 10,
+			LoginMaxFailures: 3, LoginLockDuration: 15 * time.Minute}})
 	require.NoError(t, err)
 	f.svc = svc
 	return f
@@ -221,4 +258,134 @@ func TestAuthenticateRejectsInactiveUserOrClient(t *testing.T) {
 	f.clients.clients[f.client.ID] = c
 	_, err = f.svc.Authenticate(context.Background(), middleware.Credentials{BearerToken: res.AccessToken})
 	assert.ErrorIs(t, err, ErrUnauthenticated, "RS dinonaktifkan")
+}
+
+func actions(r *recorder) []string {
+	out := make([]string, len(r.entries))
+	for i, e := range r.entries {
+		out[i] = e.Action
+	}
+	return out
+}
+
+func TestLoginLocksAccountAfterRepeatedFailures(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	wrong := LoginRequest{Username: "budi@rs.example", Password: "salah"}
+	right := LoginRequest{Username: "budi@rs.example", Password: "rahasia-dokter"}
+
+	for i := 1; i <= 2; i++ {
+		_, err := f.svc.Login(ctx, wrong, "ip")
+		assert.ErrorIs(t, err, ErrInvalidCredentials, "percobaan %d belum mengunci", i)
+	}
+	_, err := f.svc.Login(ctx, wrong, "ip")
+	assert.ErrorIs(t, err, ErrAccountLocked, "kegagalan ke-3 mengunci akun")
+	assert.Equal(t, []string{"auth.login_failed", "auth.login_failed", "auth.login_failed", "auth.account_locked"}, actions(f.audit))
+	assert.Equal(t, f.client.ID, f.audit.entries[3].ClientID, "kunci akun tercatat di RS-nya")
+
+	_, err = f.svc.Login(ctx, right, "ip")
+	assert.ErrorIs(t, err, ErrAccountLocked, "kata sandi benar pun ditolak selama terkunci")
+	assert.Empty(t, f.users.logins)
+
+	// Masa kunci habis: kata sandi benar diterima lagi dan hitungan gagal dikosongkan.
+	past := time.Now().Add(-time.Minute)
+	f.users.accounts[0].LockedUntil = &past
+	_, err = f.svc.Login(ctx, right, "ip")
+	require.NoError(t, err)
+	assert.Zero(t, f.users.accounts[0].FailedLogins)
+	assert.Nil(t, f.users.accounts[0].LockedUntil)
+}
+
+func TestLoginSuccessResetsFailureCount(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		_, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "salah"}, "ip")
+		assert.ErrorIs(t, err, ErrInvalidCredentials)
+	}
+	_, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+	require.NoError(t, err)
+	for i := 0; i < 2; i++ {
+		_, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "salah"}, "ip")
+		assert.ErrorIs(t, err, ErrInvalidCredentials, "hitungan mulai dari nol setelah login berhasil")
+	}
+}
+
+func TestLoginWithoutLockoutWhenDisabled(t *testing.T) {
+	f := setup(t, true)
+	svc, err := NewService(Deps{Users: f.users, Clients: f.clients, Tokens: f.tokens, Keys: f.keys, Audit: f.audit, Limiter: limiter{true},
+		Config: config.Auth{AccessTokenTTL: time.Hour, WidgetTokenTTL: time.Hour, LoginRatePerMin: 10}})
+	require.NoError(t, err)
+	for i := 0; i < 6; i++ {
+		_, err := svc.Login(context.Background(), LoginRequest{Username: "budi", Password: "salah"}, "ip")
+		assert.ErrorIs(t, err, ErrInvalidCredentials)
+	}
+	assert.Nil(t, f.users.accounts[0].LockedUntil, "LOGIN_MAX_FAILURES=0: tanpa kunci akun")
+}
+
+func TestLogoutRevokesOnlyThatToken(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	login := func() string {
+		res, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+		require.NoError(t, err)
+		return res.AccessToken
+	}
+	laptop, phone := login(), login()
+
+	p, err := f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: laptop, IP: "10.0.0.9"})
+	require.NoError(t, err)
+	assert.NotEqual(t, uuid.Nil, p.TokenID)
+	assert.False(t, p.TokenExpiresAt.IsZero())
+	require.NoError(t, f.svc.Logout(ctx, p))
+	assert.Equal(t, "auth.logout", f.audit.entries[len(f.audit.entries)-1].Action)
+
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: laptop})
+	assert.ErrorIs(t, err, ErrUnauthenticated, "token yang di-logout ditolak")
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: phone})
+	assert.NoError(t, err, "token perangkat lain tetap berlaku")
+
+	key, err := f.svc.Authenticate(ctx, middleware.Credentials{APIKey: f.rawKey})
+	require.NoError(t, err)
+	assert.ErrorIs(t, f.svc.Logout(ctx, key), ErrUserLoginRequired, "kunci API tidak punya sesi login")
+}
+
+func TestPasswordChangeInvalidatesLoginTokensButNotWidget(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	res, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+	require.NoError(t, err)
+	widget, _, err := f.svc.IssueWidgetToken(f.doctor.ID, f.client.ID, uuid.New())
+	require.NoError(t, err)
+
+	f.users.accounts[0].TokenVersion++ // yang dilakukan users.SetPasswordHash saat kata sandi diganti/direset
+
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken})
+	assert.ErrorIs(t, err, ErrUnauthenticated, "token login lama mati setelah kata sandi berubah")
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: widget})
+	assert.NoError(t, err, "token widget tidak membawa versi")
+
+	res, err = f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+	require.NoError(t, err)
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken})
+	assert.NoError(t, err, "login ulang menerbitkan token dengan versi baru")
+}
+
+func TestMustChangePasswordFlag(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	f.users.accounts[0].MustChangePassword = true
+
+	res, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+	require.NoError(t, err)
+	assert.True(t, res.MustChangePassword)
+	p, err := f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken})
+	require.NoError(t, err)
+	assert.True(t, p.MustChangePassword)
+
+	widget, _, err := f.svc.IssueWidgetToken(f.doctor.ID, f.client.ID, uuid.New())
+	require.NoError(t, err)
+	p, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: widget})
+	require.NoError(t, err)
+	assert.False(t, p.MustChangePassword, "token widget tidak diwajibkan ganti kata sandi")
 }

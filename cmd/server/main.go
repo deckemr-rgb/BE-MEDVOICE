@@ -15,7 +15,7 @@
 //	@name						X-API-Key
 //	@description				Kunci API server rumah sakit (integrasi SIMRS)
 //	@tag.name					auth
-//	@tag.description			Login pengguna
+//	@tag.description			Login, logout, dan pengajuan lupa kata sandi
 //	@tag.name					users
 //	@tag.description			Profil dan manajemen pengguna (admin RS, superadmin)
 //	@tag.name					sessions
@@ -25,7 +25,7 @@
 //	@tag.name					admin
 //	@tag.description			Admin RS: integrasi SIMRS, kunci API, webhook, pengaturan, pengiriman
 //	@tag.name					platform
-//	@tag.description			Superadmin: rumah sakit dan status sistem
+//	@tag.description			Superadmin: rumah sakit, pengguna RS mana pun, dan status sistem
 //	@tag.name					audit
 //	@tag.description			Audit log
 //	@tag.name					health

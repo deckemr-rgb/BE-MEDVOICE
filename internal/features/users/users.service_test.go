@@ -24,6 +24,7 @@ type fakeRepo struct {
 	Repository
 	accounts map[uuid.UUID]identity.Account
 	platform uuid.UUID
+	resets   []ResetEntry
 }
 
 func newFakeRepo() *fakeRepo {
@@ -73,9 +74,12 @@ func (f *fakeRepo) Update(_ context.Context, a identity.Account) error {
 	return nil
 }
 
-func (f *fakeRepo) SetPasswordHash(_ context.Context, id uuid.UUID, hash string) error {
+// SetPasswordHash meniru repository: versi token naik, kunci akun dibuka.
+func (f *fakeRepo) SetPasswordHash(_ context.Context, id uuid.UUID, hash string, mustChange bool) error {
 	a := f.accounts[id]
-	a.PasswordHash = hash
+	a.PasswordHash, a.MustChangePassword = hash, mustChange
+	a.TokenVersion++
+	a.FailedLogins, a.LockedUntil = 0, nil
 	f.accounts[id] = a
 	return nil
 }
@@ -143,12 +147,20 @@ func TestCreateValidation(t *testing.T) {
 	assert.Equal(t, "dr.a@rs.id", acc.Email)
 	ok, _ := password.Verify(out.TemporaryPassword, acc.PasswordHash)
 	assert.True(t, ok)
+	assert.True(t, acc.MustChangePassword, "kata sandi dari admin wajib diganti pemilik akun")
 	require.Len(t, rec.entries, 1)
 	assert.Equal(t, "admin.user_created", rec.entries[0].Action)
 	assert.Equal(t, cid, rec.entries[0].ClientID)
 
 	_, err = svc.Create(ctx, by, cid, CreateRequest{DisplayName: "lagi", Email: "dr.a@rs.id"})
 	assert.ErrorIs(t, err, ErrEmailTaken)
+
+	chosen, err := svc.Create(ctx, by, cid, CreateRequest{DisplayName: "dr. B", Email: "b@rs.id", Password: "dipilih-admin-10"})
+	require.NoError(t, err)
+	assert.True(t, repo.accounts[chosen.ID].MustChangePassword, "kata sandi pilihan admin pun wajib diganti")
+	seeded, err := svc.Create(ctx, by, cid, CreateRequest{DisplayName: "dr. C", Email: "c@rs.id", Password: "data-contoh-10", PasswordPermanent: true})
+	require.NoError(t, err)
+	assert.False(t, repo.accounts[seeded.ID].MustChangePassword, "data contoh (seed): kata sandi tetap")
 
 	sa, err := svc.Create(ctx, by, repo.platform, CreateRequest{DisplayName: "SA", Email: "sa@p.id"})
 	require.NoError(t, err, "client platform: peran bawaan superadmin")
@@ -196,9 +208,22 @@ func TestResetAndChangePassword(t *testing.T) {
 
 	_, err := svc.ResetPassword(ctx, self, cid, doc.ID, ResetRequest{})
 	assert.ErrorIs(t, err, ErrUseProfile, "kata sandi sendiri lewat profil")
+	until := time.Now().Add(10 * time.Minute)
+	doc.FailedLogins, doc.LockedUntil = 2, &until
+	repo.accounts[doc.ID] = doc
+	list, err := svc.List(ctx, cid, uuid.Nil, "")
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1)
+	assert.NotNil(t, list.Items[0].LockedUntil, "admin melihat akun yang sedang terkunci")
+
 	out, err := svc.ResetPassword(ctx, admin(cid), cid, doc.ID, ResetRequest{})
 	require.NoError(t, err)
 	assert.NotEmpty(t, out.TemporaryPassword)
+	after := repo.accounts[doc.ID]
+	assert.True(t, after.MustChangePassword, "reset oleh admin: wajib ganti kata sandi")
+	assert.Equal(t, 1, after.TokenVersion, "reset mematikan semua token lama")
+	assert.Nil(t, after.LockedUntil, "reset membuka kunci akun")
+	assert.Zero(t, after.FailedLogins)
 
 	err = svc.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: "salah", NewPassword: "baru-sekali-10"})
 	assert.ErrorIs(t, err, ErrWrongPassword)
@@ -209,6 +234,8 @@ func TestResetAndChangePassword(t *testing.T) {
 	require.NoError(t, svc.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: out.TemporaryPassword, NewPassword: "baru-sekali-10"}))
 	ok, _ := password.Verify("baru-sekali-10", repo.accounts[doc.ID].PasswordHash)
 	assert.True(t, ok)
+	assert.False(t, repo.accounts[doc.ID].MustChangePassword, "diganti pemiliknya sendiri: tidak wajib ganti lagi")
+	assert.Equal(t, 2, repo.accounts[doc.ID].TokenVersion, "ganti kata sandi mematikan semua token lama")
 
 	limited := NewService(repo, &recorder{}, limiter{false})
 	err = limited.ChangePassword(ctx, self, doc.ID, ChangePasswordRequest{CurrentPassword: "x", NewPassword: "baru-sekali-10"})

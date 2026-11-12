@@ -19,8 +19,10 @@ type CreateRequest struct {
 	Role string `json:"role" binding:"max=20" enums:"dokter,admin,superadmin"`
 	// Title: jabatan (teks bebas), mis. "Dokter Umum", "Sp.PD"; bukan hak akses.
 	Title string `json:"title" binding:"max=80"`
-	// Password kosong = dibuat acak dan ditampilkan SEKALI di respons.
+	// Password kosong = dibuat acak dan ditampilkan SEKALI di respons. Pengguna wajib menggantinya saat login pertama.
 	Password string `json:"password" binding:"max=200"`
+	// PasswordPermanent: tidak mewajibkan ganti kata sandi. Hanya untuk data contoh (cmd/seed); tidak bisa diisi lewat API.
+	PasswordPermanent bool `json:"-"`
 }
 
 // UpdateRequest: hanya field yang dikirim yang berubah (pointer nil = tidak dikirim). Email/NIP null = dihapus.
@@ -35,7 +37,8 @@ type UpdateRequest struct {
 }
 
 type ResetRequest struct {
-	// Password kosong = dibuat acak dan ditampilkan SEKALI di respons.
+	// Password kosong = dibuat acak dan ditampilkan SEKALI di respons. Pengguna wajib menggantinya saat login berikutnya;
+	// semua sesi login pengguna itu berakhir dan kunci akun dibuka.
 	Password string `json:"password" binding:"max=200"`
 }
 
@@ -57,6 +60,10 @@ type UserResponse struct {
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	IsSelf      bool       `json:"is_self"`
+	// MustChangePassword: masih memakai kata sandi sementara dari admin.
+	MustChangePassword bool `json:"must_change_password"`
+	// LockedUntil terisi hanya selama akun terkunci karena gagal login berulang (reset kata sandi membukanya).
+	LockedUntil *time.Time `json:"locked_until,omitempty"`
 }
 
 type ListResponse struct {
@@ -93,9 +100,16 @@ type MeResponse struct {
 	Title       string     `json:"title,omitempty"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 	ConsentText string     `json:"consent_text,omitempty"`
+	// MustChangePassword true: semua endpoint selain profil, ganti kata sandi, dan logout ditolak (AUTH_PASSWORD_CHANGE_REQUIRED).
+	MustChangePassword bool `json:"must_change_password"`
 }
 
-func ToUserResponse(a identity.Account, me uuid.UUID) UserResponse {
-	return UserResponse{ID: a.ID, Username: a.Username, DisplayName: a.DisplayName, Email: a.Email, NIP: a.NIP, SimrsUserID: a.SimrsUserID,
-		Role: a.Role, Title: a.Title, Active: a.Active, LastLoginAt: a.LastLoginAt, CreatedAt: a.CreatedAt, IsSelf: a.ID == me}
+func ToUserResponse(a identity.Account, me uuid.UUID, now time.Time) UserResponse {
+	out := UserResponse{ID: a.ID, Username: a.Username, DisplayName: a.DisplayName, Email: a.Email, NIP: a.NIP, SimrsUserID: a.SimrsUserID,
+		Role: a.Role, Title: a.Title, Active: a.Active, LastLoginAt: a.LastLoginAt, CreatedAt: a.CreatedAt, IsSelf: a.ID == me,
+		MustChangePassword: a.MustChangePassword}
+	if a.LockedAt(now) {
+		out.LockedUntil = a.LockedUntil
+	}
+	return out
 }

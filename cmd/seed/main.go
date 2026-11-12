@@ -114,6 +114,7 @@ func ensureUser(ctx context.Context, pool interface {
 		fmt.Println("  sudah ada:", req.Email)
 		return nil
 	}
+	req.PasswordPermanent = true // data contoh dev: kata sandi tetap, tanpa wajib ganti saat login pertama
 	out, err := svc.Create(ctx, by, clientID, req)
 	if err != nil {
 		return fmt.Errorf("buat %s: %w", req.Email, err)

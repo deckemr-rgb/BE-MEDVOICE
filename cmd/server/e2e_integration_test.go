@@ -210,6 +210,8 @@ func TestEndToEnd(t *testing.T) {
 	t.Setenv("AUDIO_DIR", audioDir)
 	t.Setenv("WORKER_POLL_INTERVAL", "200ms")
 	t.Setenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
+	t.Setenv("LOGIN_RATE_PER_MIN", "100") // test ini login berkali-kali dari satu IP
+	t.Setenv("LOGIN_MAX_FAILURES", "3")
 	cfg, err := config.Load()
 	require.NoError(t, err)
 
@@ -235,11 +237,30 @@ func TestEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 
 	var tok struct {
-		AccessToken string `json:"access_token"`
+		AccessToken        string `json:"access_token"`
+		MustChangePassword bool   `json:"must_change_password"`
 	}
+	// Kata sandi yang dipasang orang lain (CLI/admin) wajib diganti: sebelum itu hanya profil, ganti kata sandi, logout.
 	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "SuperAdmin-2026"}, nil, 200, &tok)
+	require.True(t, tok.MustChangePassword)
+	saTemp := bearer(tok.AccessToken)
+	code, e := c.do("GET", "/api/v1/platform/hospitals", nil, saTemp)
+	assert.Equal(t, 403, code)
+	assert.Equal(t, "AUTH_PASSWORD_CHANGE_REQUIRED", e.Error.Code)
+	var meTemp struct {
+		MustChangePassword bool `json:"must_change_password"`
+	}
+	c.ok("GET", "/api/v1/me", nil, saTemp, 200, &meTemp)
+	assert.True(t, meTemp.MustChangePassword)
+	c.ok("POST", "/api/v1/me/password", map[string]any{"current_password": "SuperAdmin-2026", "new_password": "SuperBaru-2026"}, saTemp, 200, nil)
+	code, _ = c.do("GET", "/api/v1/me", nil, saTemp)
+	assert.Equal(t, 401, code, "ganti kata sandi mematikan semua token lama, termasuk yang dipakai saat mengganti")
+	code, _ = c.do("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "SuperAdmin-2026"}, nil)
+	assert.Equal(t, 401, code, "kata sandi lama tidak berlaku")
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "SuperBaru-2026"}, nil, 200, &tok)
+	assert.False(t, tok.MustChangePassword)
 	sa := bearer(tok.AccessToken)
-	code, _ := c.do("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "salah"}, nil)
+	code, _ = c.do("POST", "/api/v1/auth/login", map[string]any{"username": "sa@platform.example", "password": "salah"}, nil)
 	assert.Equal(t, 401, code)
 
 	// --- RS + admin pertama ---
@@ -251,7 +272,9 @@ func TestEndToEnd(t *testing.T) {
 	}
 	c.ok("POST", "/api/v1/platform/hospitals", map[string]any{"name": "rs-uji", "admin": map[string]any{"display_name": "Admin Uji", "email": "admin@rs-uji.example"}}, sa, 201, &hosp)
 	require.NotEmpty(t, hosp.Admin.TemporaryPassword)
-	code, e := c.do("POST", "/api/v1/platform/hospitals", map[string]any{"name": "rs-uji", "admin": map[string]any{"display_name": "x", "email": "y@z.example"}}, sa)
+	// Test ini memanggil API RS ini lebih dari 60 kali dalam semenit (batas bawaan per RS).
+	c.ok("PUT", "/api/v1/platform/hospitals/"+hosp.ID.String(), map[string]any{"rate_limit_per_min": 1000}, sa, 200, nil)
+	code, e = c.do("POST", "/api/v1/platform/hospitals", map[string]any{"name": "rs-uji", "admin": map[string]any{"display_name": "x", "email": "y@z.example"}}, sa)
 	assert.Equal(t, 409, code)
 	assert.Equal(t, "HOSPITAL_NAME_TAKEN", e.Error.Code)
 	var hospitals struct {
@@ -267,8 +290,10 @@ func TestEndToEnd(t *testing.T) {
 
 	// --- admin RS: ganti kata sandi, kunci API, dokter, webhook, origin ---
 	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "admin@rs-uji.example", "password": hosp.Admin.TemporaryPassword}, nil, 200, &tok)
+	require.True(t, tok.MustChangePassword)
+	c.ok("POST", "/api/v1/me/password", map[string]any{"current_password": hosp.Admin.TemporaryPassword, "new_password": "AdminBaru-2026"}, bearer(tok.AccessToken), 200, nil)
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "admin@rs-uji.example", "password": "AdminBaru-2026"}, nil, 200, &tok)
 	adm := bearer(tok.AccessToken)
-	c.ok("POST", "/api/v1/me/password", map[string]any{"current_password": hosp.Admin.TemporaryPassword, "new_password": "AdminBaru-2026"}, adm, 200, nil)
 	var key struct {
 		Key    string `json:"key"`
 		Prefix string `json:"prefix"`
@@ -303,6 +328,12 @@ func TestEndToEnd(t *testing.T) {
 
 	// --- dokter: sesi, audio, selesai, pipeline ---
 	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "budi@rs-uji.example", "password": doc.TemporaryPassword}, nil, 200, &tok)
+	require.True(t, tok.MustChangePassword)
+	code, e = c.do("GET", "/api/v1/queue", nil, bearer(tok.AccessToken))
+	assert.Equal(t, 403, code)
+	assert.Equal(t, "AUTH_PASSWORD_CHANGE_REQUIRED", e.Error.Code)
+	c.ok("POST", "/api/v1/me/password", map[string]any{"current_password": doc.TemporaryPassword, "new_password": "DokterBaru-2026"}, bearer(tok.AccessToken), 200, nil)
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "budi@rs-uji.example", "password": "DokterBaru-2026"}, nil, 200, &tok)
 	dr := bearer(tok.AccessToken)
 	var me struct {
 		Client string `json:"client"`
@@ -592,6 +623,150 @@ func TestEndToEnd(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	assert.Equal(t, 200, rec.Code)
 	assert.Equal(t, "http://simrs.rs-uji.example", rec.Header().Get("Access-Control-Allow-Origin"))
+
+	// --- kunci akun setelah gagal login berturut-turut (LOGIN_MAX_FAILURES=3), dibuka dengan reset oleh admin ---
+	var doc2 struct {
+		ID                uuid.UUID `json:"id"`
+		TemporaryPassword string    `json:"temporary_password"`
+	}
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Sari", "email": "sari@rs-uji.example", "simrs_user_id": "D-2"}, adm, 201, &doc2)
+	wrong := map[string]any{"username": "sari@rs-uji.example", "password": "tebakan-salah"}
+	for i := 0; i < 2; i++ {
+		code, e = c.do("POST", "/api/v1/auth/login", wrong, nil)
+		assert.Equal(t, 401, code)
+		assert.Equal(t, "AUTH_INVALID_CREDENTIALS", e.Error.Code)
+	}
+	code, e = c.do("POST", "/api/v1/auth/login", wrong, nil)
+	assert.Equal(t, 429, code)
+	assert.Equal(t, "AUTH_ACCOUNT_LOCKED", e.Error.Code)
+	code, e = c.do("POST", "/api/v1/auth/login", map[string]any{"username": "sari@rs-uji.example", "password": doc2.TemporaryPassword}, nil)
+	assert.Equal(t, 429, code, "kata sandi benar pun ditolak selama terkunci")
+	assert.Equal(t, "AUTH_ACCOUNT_LOCKED", e.Error.Code)
+	var userList struct {
+		Items []struct {
+			ID                 uuid.UUID  `json:"id"`
+			MustChangePassword bool       `json:"must_change_password"`
+			LockedUntil        *time.Time `json:"locked_until"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/users", nil, adm, 200, &userList)
+	for _, u := range userList.Items {
+		if u.ID == doc2.ID {
+			assert.NotNil(t, u.LockedUntil, "admin melihat akun terkunci")
+			assert.True(t, u.MustChangePassword)
+		} else if u.ID == doc.ID {
+			assert.Nil(t, u.LockedUntil)
+			assert.False(t, u.MustChangePassword)
+		}
+	}
+	// --- buka kunci tanpa mengubah kata sandi; detail pengguna ---
+	c.ok("POST", "/api/v1/admin/users/"+doc2.ID.String()+"/unlock", nil, adm, 200, nil)
+	var detail struct {
+		ID          uuid.UUID  `json:"id"`
+		LockedUntil *time.Time `json:"locked_until"`
+	}
+	c.ok("GET", "/api/v1/admin/users/"+doc2.ID.String(), nil, adm, 200, &detail)
+	assert.Equal(t, doc2.ID, detail.ID)
+	assert.Nil(t, detail.LockedUntil)
+	code, _ = c.do("GET", "/api/v1/admin/users/"+uuid.NewString(), nil, adm)
+	assert.Equal(t, 404, code)
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "sari@rs-uji.example", "password": doc2.TemporaryPassword}, nil, 200, &tok)
+	assert.True(t, tok.MustChangePassword, "kata sandi sementara yang sama tetap berlaku setelah kunci dibuka")
+
+	// --- lupa kata sandi: diajukan tanpa login, diputuskan admin RS (atau superadmin lewat pintu platform) ---
+	forgot := map[string]any{"username": "sari@rs-uji.example"}
+	c.ok("POST", "/api/v1/auth/password-reset-requests", forgot, nil, 202, nil)
+	c.ok("POST", "/api/v1/auth/password-reset-requests", forgot, nil, 202, nil) // berulang: tetap satu baris tertunda
+	c.ok("POST", "/api/v1/auth/password-reset-requests", map[string]any{"username": "tidak-ada@rs-uji.example"}, nil, 202, nil)
+	var requests struct {
+		Total int `json:"total"`
+		Items []struct {
+			ID      uuid.UUID `json:"id"`
+			UserID  uuid.UUID `json:"user_id"`
+			Status  string    `json:"status"`
+			Expired bool      `json:"expired"`
+			Note    string    `json:"note"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/users/password-reset-requests", nil, adm, 200, &requests)
+	require.Equal(t, 1, requests.Total, "akun tak dikenal dan pengajuan ulang tidak menambah baris")
+	assert.Equal(t, doc2.ID, requests.Items[0].UserID)
+	assert.Equal(t, "pending", requests.Items[0].Status)
+	assert.False(t, requests.Items[0].Expired)
+	rid := requests.Items[0].ID.String()
+	c.ok("GET", "/api/v1/platform/hospitals/"+hosp.ID.String()+"/users/password-reset-requests", nil, sa, 200, &requests)
+	assert.Equal(t, 1, requests.Total, "superadmin melihat permintaan RS itu")
+	c.ok("GET", "/api/v1/admin/users/password-reset-requests", nil, sa, 200, &requests)
+	assert.Zero(t, requests.Total, "client platform tidak melihat permintaan RS")
+	code, e = c.do("POST", "/api/v1/admin/users/password-reset-requests/"+rid+"/approve", nil, sa)
+	assert.Equal(t, 404, code, "permintaan RS lain lewat pintu sendiri: 404")
+	assert.Equal(t, "USER_RESET_REQUEST_NOT_FOUND", e.Error.Code)
+	code, e = c.do("POST", "/api/v1/admin/users/password-reset-requests/"+rid+"/reject", map[string]any{"note": ""}, adm)
+	assert.Equal(t, 400, code, "alasan penolakan wajib")
+	var approved struct {
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	c.ok("POST", "/api/v1/admin/users/password-reset-requests/"+rid+"/approve", nil, adm, 200, &approved)
+	require.NotEmpty(t, approved.TemporaryPassword)
+	code, e = c.do("POST", "/api/v1/admin/users/password-reset-requests/"+rid+"/approve", nil, adm)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "USER_RESET_REQUEST_DECIDED", e.Error.Code)
+	code, _ = c.do("POST", "/api/v1/auth/login", map[string]any{"username": "sari@rs-uji.example", "password": doc2.TemporaryPassword}, nil)
+	assert.Equal(t, 401, code, "kata sandi lama tidak berlaku setelah permintaan disetujui")
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "sari@rs-uji.example", "password": approved.TemporaryPassword}, nil, 200, &tok)
+	assert.True(t, tok.MustChangePassword)
+	// Permintaan kedua ditolak superadmin lewat pintu platform; riwayat memuat keduanya.
+	c.ok("POST", "/api/v1/auth/password-reset-requests", forgot, nil, 202, nil)
+	c.ok("GET", "/api/v1/admin/users/password-reset-requests", nil, adm, 200, &requests)
+	require.Equal(t, 1, requests.Total)
+	rid2 := requests.Items[0].ID.String()
+	c.ok("POST", "/api/v1/platform/hospitals/"+hosp.ID.String()+"/users/password-reset-requests/"+rid2+"/reject",
+		map[string]any{"note": "identitas pemohon tidak dapat diverifikasi"}, sa, 200, nil)
+	c.ok("GET", "/api/v1/admin/users/password-reset-requests?status=all", nil, adm, 200, &requests)
+	require.Equal(t, 2, requests.Total)
+	c.ok("GET", "/api/v1/admin/users/password-reset-requests?status=rejected", nil, adm, 200, &requests)
+	require.Equal(t, 1, requests.Total)
+	assert.Equal(t, "identitas pemohon tidak dapat diverifikasi", requests.Items[0].Note)
+	// Reset langsung oleh admin menuntaskan permintaan yang masih tertunda.
+	c.ok("POST", "/api/v1/auth/password-reset-requests", forgot, nil, 202, nil)
+
+	var reset struct {
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	c.ok("POST", "/api/v1/admin/users/"+doc2.ID.String()+"/reset-password", map[string]any{}, adm, 200, &reset)
+	c.ok("GET", "/api/v1/admin/users/password-reset-requests", nil, adm, 200, &requests)
+	assert.Zero(t, requests.Total, "tidak ada lagi permintaan tertunda setelah reset langsung")
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "sari@rs-uji.example", "password": reset.TemporaryPassword}, nil, 200, &tok)
+	assert.True(t, tok.MustChangePassword, "reset oleh admin membuka kunci dan mewajibkan ganti kata sandi")
+
+	// --- reset oleh admin mematikan token login dokter yang sedang aktif ---
+	c.ok("POST", "/api/v1/admin/users/"+doc.ID.String()+"/reset-password", map[string]any{"password": "ResetAdmin-2026"}, adm, 200, nil)
+	code, _ = c.do("GET", "/api/v1/me", nil, dr)
+	assert.Equal(t, 401, code, "token lama dokter mati setelah kata sandinya direset")
+
+	// --- logout mencabut hanya token yang dipakai ---
+	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "admin@rs-uji.example", "password": "AdminBaru-2026"}, nil, 200, &tok)
+	adm2 := bearer(tok.AccessToken)
+	c.ok("POST", "/api/v1/auth/logout", nil, adm2, 200, nil)
+	code, _ = c.do("GET", "/api/v1/me", nil, adm2)
+	assert.Equal(t, 401, code, "token yang di-logout ditolak")
+	c.ok("GET", "/api/v1/me", nil, adm, 200, nil)
+	code, _ = c.do("POST", "/api/v1/auth/logout", nil, apiKey)
+	assert.Equal(t, 403, code, "kunci API tidak punya sesi login")
+	var auditLog struct {
+		Items []struct {
+			Action string `json:"action"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/audit?limit=200", nil, adm, 200, &auditLog)
+	seen := map[string]bool{}
+	for _, it := range auditLog.Items {
+		seen[it.Action] = true
+	}
+	for _, a := range []string{"auth.login", "auth.login_failed", "auth.account_locked", "auth.logout", "admin.password_reset", "user.password_changed",
+		"user.password_reset_requested", "admin.password_reset_rejected", "admin.user_unlocked"} {
+		assert.True(t, seen[a], "audit memuat %s", a)
+	}
 
 	ai.mu.Lock()
 	assert.Contains(t, strings.Join(ai.calls, ","), "transcribe,transcribe,analyze")

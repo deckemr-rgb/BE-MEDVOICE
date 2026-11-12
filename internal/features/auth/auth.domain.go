@@ -4,6 +4,10 @@
 //
 // Catatan: skema auth ini sengaja sederhana (satu token akses, masa berlaku per RS). Bila nanti diganti
 // (SSO SIMRS, refresh token), hanya paket ini dan pkg/token yang berubah.
+//
+// Token bisa mati sebelum kedaluwarsa lewat dua jalan: logout mencabut SATU token (jti dicatat), dan ganti/reset
+// kata sandi mematikan SEMUA token login pengguna (versi token akun naik). Akun dikunci sementara setelah gagal
+// login berturut-turut (LOGIN_MAX_FAILURES, LOGIN_LOCK_DURATION).
 package auth
 
 import (
@@ -29,13 +33,21 @@ type TokenResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type" example:"Bearer"`
 	ExpiresIn   int    `json:"expires_in" example:"28800"`
+	// MustChangePassword true: kata sandi masih sementara. Sebelum diganti (POST /me/password, lalu login ulang),
+	// endpoint lain menjawab 403 AUTH_PASSWORD_CHANGE_REQUIRED.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 // UserDirectory dipenuhi service users.
 type UserDirectory interface {
 	FindForLogin(ctx context.Context, ident, clientName string) ([]identity.Account, error)
-	GetAccount(ctx context.Context, id uuid.UUID) (identity.Account, error)
+	// AccountForToken: akun pemilik token + apakah token ber-jti ini sudah dicabut.
+	AccountForToken(ctx context.Context, id, jti uuid.UUID) (identity.Account, bool, error)
+	// RecordLoginSuccess juga mengosongkan hitungan gagal login.
 	RecordLoginSuccess(ctx context.Context, id uuid.UUID, at time.Time) error
+	// RecordLoginFailure mengembalikan waktu kunci bila kegagalan ini mengunci akun (nil = belum terkunci).
+	RecordLoginFailure(ctx context.Context, id uuid.UUID, max int, lock time.Duration, at time.Time) (*time.Time, error)
+	RevokeToken(ctx context.Context, userID, jti uuid.UUID, expiresAt time.Time) error
 }
 
 // ClientDirectory dipenuhi service tenant.
@@ -51,6 +63,8 @@ type Limiter interface {
 
 type Service interface {
 	Login(ctx context.Context, req LoginRequest, ip string) (TokenResponse, error)
+	// Logout mencabut token yang dipakai request ini; token lain milik pengguna yang sama tetap berlaku.
+	Logout(ctx context.Context, p middleware.Principal) error
 	// Authenticate memenuhi middleware.Authenticator.
 	Authenticate(ctx context.Context, cred middleware.Credentials) (middleware.Principal, error)
 	// IssueWidgetToken menerbitkan token singkat yang hanya berlaku untuk satu sesi (dipakai fitur consult).
@@ -61,4 +75,6 @@ var (
 	ErrInvalidCredentials = apperror.Unauthorized("AUTH_INVALID_CREDENTIALS", "nama pengguna atau kata sandi salah")
 	ErrRateLimited        = apperror.TooManyRequests("RATE_LIMITED", "terlalu banyak percobaan masuk, coba lagi sebentar")
 	ErrUnauthenticated    = apperror.Unauthorized("UNAUTHENTICATED", "kredensial tidak valid atau kedaluwarsa")
+	ErrAccountLocked      = apperror.TooManyRequests("AUTH_ACCOUNT_LOCKED", "akun terkunci sementara karena terlalu banyak percobaan masuk yang gagal; coba lagi nanti atau hubungi admin")
+	ErrUserLoginRequired  = apperror.Forbidden("USER_LOGIN_REQUIRED", "endpoint ini membutuhkan login pengguna")
 )

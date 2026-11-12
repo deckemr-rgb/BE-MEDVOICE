@@ -58,6 +58,18 @@ type Account struct {
 	Active       bool
 	LastLoginAt  *time.Time
 	CreatedAt    time.Time
+	// TokenVersion naik setiap kata sandi berubah; token login dengan versi lain ditolak.
+	TokenVersion int
+	// MustChangePassword: kata sandi dipasang orang lain (admin/CLI) dan belum diganti pemiliknya.
+	MustChangePassword bool
+	FailedLogins       int
+	// LockedUntil: akun terkunci sampai waktu ini karena gagal login berulang; nil = tidak terkunci.
+	LockedUntil *time.Time
+}
+
+// LockedAt melaporkan apakah akun masih terkunci pada waktu now.
+func (a Account) LockedAt(now time.Time) bool {
+	return a.LockedUntil != nil && now.Before(*a.LockedUntil)
 }
 
 // Profile adalah data pengguna yang aman ditampilkan.

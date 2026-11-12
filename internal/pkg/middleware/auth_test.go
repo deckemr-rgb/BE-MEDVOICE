@@ -107,3 +107,33 @@ func TestRateLimited(t *testing.T) {
 	assert.Equal(t, 429, rec.Code)
 	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
 }
+
+func TestRequirePasswordChanged(t *testing.T) {
+	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Role: RoleDoctor}
+	temp := doctor
+	temp.MustChangePassword = true
+	key := Principal{Kind: KindAPIKey, ClientID: doctor.ClientID}
+	a := fakeAuth{byKey: map[string]Principal{"mvk_1": key}, byToken: map[string]Principal{"tok-ok": doctor, "tok-temp": temp}}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("/api", Authenticate(a, nil, nil), RequirePasswordChanged("/api/me", "/api/me/password"))
+	for _, path := range []string{"/me", "/me/password", "/sessions", "/sessions/:id"} {
+		g.GET(path, func(c *gin.Context) { c.Status(200) })
+	}
+
+	tempHdr := map[string]string{"Authorization": "Bearer tok-temp"}
+	assert.Equal(t, 200, do(r, "/api/me", tempHdr), "profil tetap boleh")
+	assert.Equal(t, 200, do(r, "/api/me/password", tempHdr), "ganti kata sandi tetap boleh")
+	assert.Equal(t, 403, do(r, "/api/sessions", tempHdr), "fitur lain ditolak sampai kata sandi diganti")
+	assert.Equal(t, 403, do(r, "/api/sessions/abc", tempHdr), "rute berparameter dicocokkan menurut polanya")
+
+	assert.Equal(t, 200, do(r, "/api/sessions", map[string]string{"Authorization": "Bearer tok-ok"}))
+	assert.Equal(t, 200, do(r, "/api/sessions", map[string]string{"X-API-Key": "mvk_1"}), "kunci API tidak terpengaruh")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/sessions", nil)
+	req.Header.Set("Authorization", "Bearer tok-temp")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	assert.Contains(t, rec.Body.String(), "AUTH_PASSWORD_CHANGE_REQUIRED")
+}

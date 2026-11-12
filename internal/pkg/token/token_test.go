@@ -15,13 +15,24 @@ const secret = "0123456789abcdef0123456789abcdef"
 func TestIssueAndParse(t *testing.T) {
 	m, err := NewManager(secret, "medvoice-test")
 	require.NoError(t, err)
-	c := Claims{UserID: uuid.New(), ClientID: uuid.New()}
+	c := Claims{UserID: uuid.New(), ClientID: uuid.New(), Version: 3}
 	raw, exp, err := m.Issue(c, time.Hour)
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now().Add(time.Hour), exp, 5*time.Second)
 	got, err := m.Parse(raw)
 	require.NoError(t, err)
-	assert.Equal(t, c, got)
+	assert.Equal(t, c.UserID, got.UserID)
+	assert.Equal(t, c.ClientID, got.ClientID)
+	assert.Equal(t, uuid.Nil, got.SessionID)
+	assert.Equal(t, 3, got.Version, "versi token akun ikut di klaim")
+	assert.NotEqual(t, uuid.Nil, got.ID, "jti diisi saat terbit")
+	assert.WithinDuration(t, exp, got.ExpiresAt, time.Second)
+
+	raw2, _, err := m.Issue(c, time.Hour)
+	require.NoError(t, err)
+	got2, err := m.Parse(raw2)
+	require.NoError(t, err)
+	assert.NotEqual(t, got.ID, got2.ID, "jti unik per token")
 }
 
 func TestWidgetTokenCarriesSession(t *testing.T) {

@@ -45,6 +45,11 @@ type Principal struct {
 	// SessionScope: uuid.Nil = token penuh; selain itu token widget yang hanya untuk sesi tersebut.
 	SessionScope uuid.UUID
 	IP           string
+	// TokenID (klaim jti) dan TokenExpiresAt: token yang dipakai request ini; dipakai logout untuk mencabutnya.
+	TokenID        uuid.UUID
+	TokenExpiresAt time.Time
+	// MustChangePassword: masih memakai kata sandi sementara; hanya profil, ganti kata sandi, dan logout yang boleh.
+	MustChangePassword bool
 }
 
 func (p Principal) IsUser() bool   { return p.Kind == KindUser }
@@ -145,6 +150,19 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 		}
 		if p.IsScoped() || !p.HasRole(roles...) {
 			abort(c, http.StatusForbidden, "FORBIDDEN", "anda tidak memiliki izin untuk aksi ini")
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequirePasswordChanged menolak pengguna yang masih memakai kata sandi sementara, kecuali pada rute exempt
+// (pola rute lengkap seperti c.FullPath(), mis. "/api/v1/me/password"). Kunci API tidak terpengaruh.
+func RequirePasswordChanged(exempt ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		p, ok := PrincipalFrom(c)
+		if ok && p.MustChangePassword && !slices.Contains(exempt, c.FullPath()) {
+			abort(c, http.StatusForbidden, "AUTH_PASSWORD_CHANGE_REQUIRED", "kata sandi sementara harus diganti terlebih dahulu")
 			return
 		}
 		c.Next()

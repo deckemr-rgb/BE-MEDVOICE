@@ -21,7 +21,7 @@ func routerFor(p middleware.Principal) *gin.Engine {
 	r := testutil.NewRouter()
 	r.Use(testutil.WithPrincipal(p))
 	v1 := r.Group("/api/v1")
-	users.RegisterRoutes(v1, users.NewHandler(nil))
+	users.RegisterRoutes(r.Group("/public"), v1, users.NewHandler(nil))
 	tenant.RegisterRoutes(v1, tenant.NewHandler(nil))
 	consult.RegisterRoutes(v1, consult.NewHandler(nil))
 	audit.RegisterRoutes(v1, audit.NewHandler(nil))
@@ -50,6 +50,11 @@ func TestForbiddenMatrix(t *testing.T) {
 		{"admin ke sistem", admin, http.MethodGet, "/api/v1/platform/system"},
 		{"admin ke pengguna RS lain", admin, http.MethodGet, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/users"},
 		{"token widget ke admin", widget, http.MethodGet, "/api/v1/admin/users"},
+		{"dokter ke permintaan reset", doctor, http.MethodGet, "/api/v1/admin/users/password-reset-requests"},
+		{"dokter menyetujui reset", doctor, http.MethodPost, "/api/v1/admin/users/password-reset-requests/" + doctor.UserID.String() + "/approve"},
+		{"dokter membuka kunci akun", doctor, http.MethodPost, "/api/v1/admin/users/" + doctor.UserID.String() + "/unlock"},
+		{"dokter ke detail pengguna", doctor, http.MethodGet, "/api/v1/admin/users/" + doctor.UserID.String()},
+		{"admin ke permintaan reset RS lain", admin, http.MethodGet, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/users/password-reset-requests"},
 		{"kunci API ke profil", apiKey, http.MethodGet, "/api/v1/me"},
 		{"kunci API ke review", apiKey, http.MethodGet, "/api/v1/sessions/" + doctor.UserID.String() + "/review"},
 		{"kunci API ke antrean", apiKey, http.MethodGet, "/api/v1/queue"},
