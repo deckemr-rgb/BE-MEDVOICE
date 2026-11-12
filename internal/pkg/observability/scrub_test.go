@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/getsentry/sentry-go"
@@ -60,4 +61,11 @@ func TestBeforeSendStripsEverythingExceptDiagnostics(t *testing.T) {
 
 	anon := BeforeSend(&sentry.Event{User: sentry.User{Email: "a@b.id", IPAddress: "1.1.1.1"}}, nil)
 	assert.Equal(t, sentry.User{}, anon.User, "tanpa ID: tidak ada data pengguna sama sekali")
+}
+
+func TestScrubMedVoiceAPIKey(t *testing.T) {
+	got := Scrub("kunci mvk_AbCdEf0123456789-_xyz ditolak")
+	if strings.Contains(got, "mvk_AbCdEf") || !strings.Contains(got, redacted) {
+		t.Fatalf("kunci API tidak tersamarkan: %q", got)
+	}
 }

@@ -126,6 +126,7 @@ func (h *Handler) UpdateUnit(c *gin.Context) {
 //
 //	@Summary		Daftar kunjungan (antrean) per tanggal
 //	@Description	Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat dokter (GET /queue) berasal dari data ini.
+//	@Description	Karena memuat identitas pasien, pembukaan daftar ini dicatat di audit (`visit.list_viewed`: tanggal dan jumlah saja).
 //	@Tags			visits
 //	@Produce		json
 //	@Security		BearerAuth
@@ -137,7 +138,7 @@ func (h *Handler) UpdateUnit(c *gin.Context) {
 //	@Router			/api/v1/admin/visits [get]
 func (h *Handler) ListEntries(c *gin.Context) {
 	p, _ := middleware.PrincipalFrom(c)
-	out, err := h.svc.ListEntries(c.Request.Context(), p.ClientID,
+	out, err := h.svc.ListEntries(c.Request.Context(), actorOf(p),
 		EntryQuery{Date: c.Query("date"), UnitID: c.Query("unit_id"), DoctorID: c.Query("doctor_id")})
 	if err != nil {
 		response.Error(c, err)

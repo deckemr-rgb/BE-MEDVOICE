@@ -1,6 +1,6 @@
 // Package observability memasang Sentry untuk pelacakan error dan panic.
 //
-// Prinsip: ini sistem rekam medis, jadi hanya yang perlu untuk mendiagnosis yang dikirim. Tidak ada body request,
+// Prinsip: server ini memegang data konsultasi dan identitas pasien, jadi hanya yang perlu untuk mendiagnosis yang dikirim. Tidak ada body request,
 // query string, header, cookie, atau IP klien; pengguna dikenali hanya lewat ID akun. Teks yang tetap lolos
 // (pesan error, nilai exception) dibersihkan Scrub dari pola data pribadi. Tanpa DSN semuanya nonaktif dan
 // tidak berefek apa pun.

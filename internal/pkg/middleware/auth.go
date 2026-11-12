@@ -10,6 +10,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"medvoice-server/internal/pkg/observability"
 )
 
 const ctxKeyPrincipal = "principal"
@@ -123,6 +125,7 @@ func Authenticate(a Authenticator, origins *Origins, limiter RateLimiter) gin.Ha
 			return
 		}
 		c.Set(ctxKeyPrincipal, p)
+		observability.SetUser(c.Request.Context(), p.ActorID()) // hanya ID (pengguna, atau RS untuk kunci API)
 		c.Next()
 	}
 }

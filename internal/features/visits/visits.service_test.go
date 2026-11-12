@@ -81,6 +81,16 @@ func (f *fakeRepo) RecordAudit(_ context.Context, e auditlog.Entry) error {
 	return nil
 }
 
+func (f *fakeRepo) ListEntries(_ context.Context, flt EntryFilter) ([]Entry, error) {
+	var out []Entry
+	for _, e := range f.entries {
+		if e.ClientID == flt.ClientID && e.VisitDate == flt.Date {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) EntryByNoRawat(_ context.Context, clientID uuid.UUID, noRawat string) (Entry, bool, error) {
 	e, ok := f.entries[key(clientID, noRawat)]
 	return e, ok, nil
@@ -224,4 +234,37 @@ func TestAdapterReadsQueueOfServedHospital(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, p)
 	assert.Equal(t, AdapterName, a.Name())
+}
+
+func TestListEntriesAuditsViewOncePerWindow(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo, jakarta).(*service)
+	now := fixedNow()
+	svc.now = func() time.Time { return now }
+	cid := uuid.New()
+	repo.entries[key(cid, "R-1")] = Entry{ID: uuid.New(), ClientID: cid, NoRawat: "R-1", VisitDate: "2026-11-12", PatientName: "Pasien Rahasia", BirthDate: "1974-03-02"}
+	admin := auditlog.Actor{Type: auditlog.ActorUser, ID: uuid.NewString(), ClientID: cid}
+	lain := auditlog.Actor{Type: auditlog.ActorUser, ID: uuid.NewString(), ClientID: cid}
+	ctx := context.Background()
+
+	out, err := svc.ListEntries(ctx, admin, EntryQuery{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, out.Total)
+	require.Len(t, repo.audits, 1)
+	assert.Equal(t, "visit.list_viewed", repo.audits[0].Action)
+	assert.Equal(t, map[string]any{"date": "2026-11-12", "count": 1}, repo.audits[0].After, "tanpa nama atau nomor pasien")
+
+	_, err = svc.ListEntries(ctx, admin, EntryQuery{})
+	require.NoError(t, err)
+	assert.Len(t, repo.audits, 1, "muat ulang dalam 5 menit tidak dicatat lagi")
+	_, _ = svc.ListEntries(ctx, admin, EntryQuery{Date: "2026-11-11"})
+	_, _ = svc.ListEntries(ctx, lain, EntryQuery{})
+	assert.Len(t, repo.audits, 3, "tanggal lain dan pengguna lain dicatat sendiri")
+
+	now = now.Add(viewAuditEvery + time.Second)
+	_, _ = svc.ListEntries(ctx, admin, EntryQuery{})
+	assert.Len(t, repo.audits, 4, "setelah jendela lewat dicatat lagi")
+
+	_, err = svc.ListEntries(ctx, admin, EntryQuery{Date: "bukan-tanggal"})
+	assert.ErrorIs(t, err, ErrDateInvalid)
 }

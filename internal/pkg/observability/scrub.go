@@ -13,6 +13,7 @@ const redacted = "[REDACTED]"
 var scrubPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}`),            // JWT
 	regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]{8,}`),                                   // header Authorization
+	regexp.MustCompile(`mvk_[A-Za-z0-9_-]{8,}`),                                                 // kunci API MedVoice
 	regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`),                        // email
 	regexp.MustCompile(`\b\d{13,}\b`),                                                           // NIK (16), nomor BPJS (13), kartu, telepon panjang
 	regexp.MustCompile(`(?i)(password|passwd|secret|token|authorization)(["'\s:=]+)[^\s"',;]+`), // pasangan kunci-nilai rahasia

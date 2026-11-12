@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,9 @@ type service struct {
 	repo Repository
 	loc  *time.Location
 	now  func() time.Time
+
+	mu     sync.Mutex
+	viewed map[string]time.Time // pelaku + tanggal -> kapan terakhir dicatat di audit
 }
 
 // NewService: loc adalah zona waktu rumah sakit (menentukan "hari ini" pada antrean).
@@ -23,7 +27,7 @@ func NewService(repo Repository, loc *time.Location) Service {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &service{repo: repo, loc: loc, now: time.Now}
+	return &service{repo: repo, loc: loc, now: time.Now, viewed: map[string]time.Time{}}
 }
 
 func norm(s string) string { return strings.TrimSpace(s) }
@@ -85,7 +89,27 @@ func (s *service) UpdateUnit(ctx context.Context, by auditlog.Actor, id uuid.UUI
 
 // ---- kunjungan
 
-func (s *service) ListEntries(ctx context.Context, clientID uuid.UUID, q EntryQuery) (EntryListResponse, error) {
+// shouldAuditView melaporkan apakah tampilan daftar ini perlu dicatat (belum dicatat dalam viewAuditEvery terakhir).
+func (s *service) shouldAuditView(by auditlog.Actor, date string) bool {
+	key, now := by.ID+"|"+date, s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last, ok := s.viewed[key]; ok && now.Sub(last) < viewAuditEvery {
+		return false
+	}
+	if len(s.viewed) > 2048 { // buang catatan lama agar peta tidak tumbuh tanpa batas
+		for k, t := range s.viewed {
+			if now.Sub(t) >= viewAuditEvery {
+				delete(s.viewed, k)
+			}
+		}
+	}
+	s.viewed[key] = now
+	return true
+}
+
+func (s *service) ListEntries(ctx context.Context, by auditlog.Actor, q EntryQuery) (EntryListResponse, error) {
+	clientID := by.ClientID
 	f := EntryFilter{ClientID: clientID, Date: norm(q.Date)}
 	if f.Date == "" {
 		f.Date = s.today()
@@ -110,6 +134,14 @@ func (s *service) ListEntries(ctx context.Context, clientID uuid.UUID, q EntryQu
 	out := EntryListResponse{Date: f.Date, Total: len(rows), Items: make([]EntryResponse, len(rows))}
 	for i, r := range rows {
 		out.Items[i] = toEntryResponse(r)
+	}
+	// Daftar ini memuat identitas pasien: catat siapa yang melihatnya (hanya tanggal dan jumlah, tanpa data pasien).
+	if s.shouldAuditView(by, f.Date) {
+		e := by.Entry("visit.list_viewed")
+		e.After = map[string]any{"date": f.Date, "count": len(rows)}
+		if err := s.repo.RecordAudit(ctx, e); err != nil {
+			return EntryListResponse{}, err
+		}
 	}
 	return out, nil
 }

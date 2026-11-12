@@ -28,7 +28,16 @@ type Config struct {
 	Retention Retention
 	Worker    Worker
 	// UIDir: hasil build frontend untuk dilayani di /ui (kosong = tidak melayani UI).
-	UIDir string
+	UIDir  string
+	Sentry Sentry
+}
+
+// Sentry adalah pengaturan pelacakan error. DSN kosong = nonaktif (tidak ada apa pun yang dikirim keluar server).
+type Sentry struct {
+	DSN         string
+	Environment string
+	// Release mengidentifikasi versi yang berjalan (mis. git SHA); kosong = tidak dikirim.
+	Release string
 }
 
 type Auth struct {
@@ -113,6 +122,11 @@ func Load() (Config, error) {
 			PollInterval: getduration("WORKER_POLL_INTERVAL", 2*time.Second),
 		},
 		UIDir: os.Getenv("UI_DIR"),
+	}
+	cfg.Sentry = Sentry{
+		DSN:         strings.TrimSpace(os.Getenv("SENTRY_DSN")),
+		Environment: getenv("SENTRY_ENVIRONMENT", cfg.AppEnv),
+		Release:     getenv("SENTRY_RELEASE", ""),
 	}
 
 	loc, err := time.LoadLocation(getenv("TIMEZONE", "Asia/Jakarta"))

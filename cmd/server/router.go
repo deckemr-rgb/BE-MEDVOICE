@@ -39,6 +39,7 @@ func newRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicl
 
 	r.Use(
 		middleware.RequestID(),
+		middleware.Sentry(), // hub per request; tidak berefek bila SENTRY_DSN kosong
 		middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
 			HSTS: cfg.IsProduction(), DocsPrefixes: []string{"/swagger"}, UIPrefix: "/ui",
 			FrameAncestors: func() []string { return a.origins.List(nil) },

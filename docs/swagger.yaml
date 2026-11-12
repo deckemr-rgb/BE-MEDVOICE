@@ -2571,8 +2571,9 @@ paths:
       - users
   /api/v1/admin/visits:
     get:
-      description: Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat
-        dokter (GET /queue) berasal dari data ini.
+      description: |-
+        Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat dokter (GET /queue) berasal dari data ini.
+        Karena memuat identitas pasien, pembukaan daftar ini dicatat di audit (`visit.list_viewed`: tanggal dan jumlah saja).
       parameters:
       - description: YYYY-MM-DD; bawaan hari ini (zona waktu RS)
         in: query

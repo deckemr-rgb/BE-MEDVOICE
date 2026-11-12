@@ -52,11 +52,13 @@ import (
 	"medvoice-server/internal/pkg/config"
 	"medvoice-server/internal/pkg/database"
 	"medvoice-server/internal/pkg/logger"
+	"medvoice-server/internal/pkg/observability"
 )
 
 func main() {
 	if err := run(); err != nil {
 		slog.Error("server berhenti", "error", err)
+		observability.Flush(2 * time.Second) // proses segera berhenti: kirim dulu event yang tertahan
 		os.Exit(1)
 	}
 }
@@ -67,6 +69,15 @@ func run() error {
 		return err
 	}
 	log := logger.New(cfg.AppEnv)
+	if err := observability.Init(observability.Config{DSN: cfg.Sentry.DSN, Environment: cfg.Sentry.Environment, Release: cfg.Sentry.Release}); err != nil {
+		return err
+	}
+	if cfg.Sentry.DSN != "" {
+		// Setiap log berlevel Error ikut ke Sentry; handler asli tetap menulis ke stdout seperti biasa.
+		log = slog.New(observability.NewSlogHandler(log.Handler()))
+		defer observability.Flush(2 * time.Second)
+		log.Info("sentry aktif", "environment", cfg.Sentry.Environment, "release", cfg.Sentry.Release)
+	}
 	slog.SetDefault(log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

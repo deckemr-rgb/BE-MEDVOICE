@@ -13,7 +13,8 @@ const AttrSkip = "sentry_skip"
 
 // tagKeys adalah satu-satunya atribut log yang ikut ke Sentry (sebagai tag). Atribut lain dibuang karena tidak ada
 // jaminan isinya bebas data pasien. Tambahkan kunci baru di sini hanya bila nilainya pasti bukan data pribadi.
-var tagKeys = map[string]bool{"request_id": true, "code": true, "route": true, "method": true, "status": true, "component": true}
+var tagKeys = map[string]bool{"request_id": true, "code": true, "route": true, "method": true, "status": true, "component": true,
+	"session_id": true, "job_id": true, "kind": true}
 
 // NewSlogHandler membungkus handler slog: setiap catatan berlevel Error ke atas juga dikirim ke Sentry, tanpa
 // mengubah satu pun pemanggil log. Atribut "error" (bila bertipe error) menjadi exception; pesan dan atribut

@@ -1765,7 +1765,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat dokter (GET /queue) berasal dari data ini.",
+                "description": "Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat dokter (GET /queue) berasal dari data ini.\nKarena memuat identitas pasien, pembukaan daftar ini dicatat di audit (`visit.list_viewed`: tanggal dan jumlah saja).",
                 "produces": [
                     "application/json"
                 ],

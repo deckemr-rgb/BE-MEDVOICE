@@ -151,6 +151,16 @@ Adapter tiruan untuk unit test ada di `internal/pkg/simrs/simrstest` dan tidak d
 tersedia tetapi belum terdaftar karena butuh `RefsResolver` dari SIMRS (ID Patient/Encounter/Practitioner); daftarkan di
 `cmd/server/wiring.go` bila sudah ada. Adapter menerima RS yang dilayani lewat `simrs.ClientFrom(ctx)`.
 
+## 7. Log, pelacakan error, dan audit
+
+- **Log aplikasi**: `log/slog` ke stdout (JSON di production, teks di development). Tiap request tercatat dengan `request_id`,
+  pola rute, status, latency, IP, serta `client_id`, `user_id`, dan `auth` (user/api_key). Query string, nama, dan email tidak dicatat.
+- **Pelacakan error (opsional)**: isi `SENTRY_DSN` (Sentry cloud atau self-hosted). Setiap log berlevel Error dan setiap panic ikut
+  terkirim; body, query, header, cookie, dan IP tidak pernah dikirim, dan pesan dibersihkan dari token, kunci API, email, serta
+  nomor panjang (`internal/pkg/observability`). DSN kosong = nonaktif.
+- **Audit**: perubahan dicatat di transaksi yang sama oleh service masing-masing. Pembukaan daftar kunjungan pasien oleh admin
+  dicatat sebagai `visit.list_viewed` (tanggal dan jumlah saja), paling sering sekali per 5 menit per pengguna dan tanggal.
+
 ## Troubleshooting
 
 - **`config: env wajib belum diisi`** → isi `JWT_SECRET`, `API_KEY_PEPPER`, `AI_SERVICE_KEY`, `DATABASE_URL`.

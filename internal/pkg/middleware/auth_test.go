@@ -1,10 +1,13 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,4 +167,26 @@ func TestRateLimitPerUserForLoginsAndPerHospitalForAPIKeys(t *testing.T) {
 	assert.Equal(t, 429, do(r, "/api/any", hk))
 	assert.Equal(t, 3, lim.seen["user:"+budi.UserID.String()])
 	assert.Equal(t, 2, lim.seen["client:"+rs.String()])
+}
+
+func TestAccessLogIdentifiesCallerByIDOnly(t *testing.T) {
+	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Username: "budi", Role: RoleDoctor}
+	var buf bytes.Buffer
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(RequestID(), Logger(slog.New(slog.NewJSONHandler(&buf, nil))))
+	g := r.Group("/api", Authenticate(fakeAuth{byToken: map[string]Principal{"tok": doctor}}, nil, nil))
+	g.GET("/any", func(c *gin.Context) { c.Status(200) })
+
+	assert.Equal(t, 200, do(r, "/api/any?nama=pasien-rahasia", map[string]string{"Authorization": "Bearer tok"}))
+	line := buf.String()
+	assert.Contains(t, line, `"user_id":"`+doctor.UserID.String()+`"`)
+	assert.Contains(t, line, `"client_id":"`+doctor.ClientID.String()+`"`)
+	assert.Contains(t, line, `"auth":"user"`)
+	assert.False(t, strings.Contains(line, "budi") || strings.Contains(line, "pasien-rahasia") || strings.Contains(line, "tok"),
+		"tanpa nama pengguna, query string, atau token: %s", line)
+
+	buf.Reset()
+	assert.Equal(t, 401, do(r, "/api/any", nil))
+	assert.NotContains(t, buf.String(), "user_id", "request yang tidak dikenali tidak punya ID")
 }

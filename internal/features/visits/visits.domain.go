@@ -27,6 +27,8 @@ const (
 	dateLayout = "2006-01-02"
 	// MaxSyncItems: batas kunjungan per panggilan sinkronisasi.
 	MaxSyncItems = 500
+	// viewAuditEvery: jarak minimal antar catatan audit "melihat daftar kunjungan" untuk pengguna dan tanggal yang sama.
+	viewAuditEvery = 5 * time.Minute
 )
 
 var timeRe = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
@@ -98,7 +100,9 @@ type Service interface {
 	CreateUnit(ctx context.Context, by auditlog.Actor, req UnitRequest) (UnitResponse, error)
 	UpdateUnit(ctx context.Context, by auditlog.Actor, id uuid.UUID, req UnitPatch) (UnitResponse, error)
 
-	ListEntries(ctx context.Context, clientID uuid.UUID, q EntryQuery) (EntryListResponse, error)
+	// ListEntries mencatat audit "visit.list_viewed" (siapa melihat daftar pasien tanggal berapa), paling sering sekali per
+	// viewAuditEvery untuk pengguna dan tanggal yang sama supaya pemuatan ulang halaman tidak membanjiri audit.
+	ListEntries(ctx context.Context, by auditlog.Actor, q EntryQuery) (EntryListResponse, error)
 	CreateEntry(ctx context.Context, by auditlog.Actor, req EntryRequest) (EntryResponse, error)
 	UpdateEntry(ctx context.Context, by auditlog.Actor, id uuid.UUID, req EntryPatch) (EntryResponse, error)
 	// Sync: SIMRS (kunci API) mengirim kunjungan; tiap butir disimpan menurut no_rawat, butir yang salah dilaporkan per indeks.
