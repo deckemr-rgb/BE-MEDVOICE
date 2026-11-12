@@ -57,7 +57,7 @@ docker compose --profile seed run --rm seed   # data contoh (fiktif), opsional
 docker compose logs -f app
 ```
 
-Dari dalam container, ai-backend dicapai lewat `http://host.docker.internal:8000` (bawaan `AI_BACKEND_URL` di compose).
+Dari dalam container, ai-backend dicapai lewat `AI_BACKEND_URL_COMPOSE` (bawaan `http://host.docker.internal:8000`; sesuaikan port dengan `API_HOST_PORT` di `ai-backend/.env`, atau `http://IP:8000` bila layanan AI di server lain). `AI_BACKEND_URL` hanya dipakai `make run`.
 
 ### Opsi B – Development di host (`go run`), Postgres di Docker
 
