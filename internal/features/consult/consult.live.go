@@ -80,7 +80,7 @@ func (h *LiveHandler) Stream(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	p, err := h.auth.Authenticate(ctx, middleware.Credentials{BearerToken: first.Token, IP: ip})
-	if err != nil || !p.IsUser() || p.MustChangePassword || (h.origins != nil && !h.origins.AllowedFor(c.GetHeader("Origin"), c.Request.Host, p.AllowedOrigins)) {
+	if err != nil || !p.IsUser() || p.MustChangePassword || p.HasRole(middleware.RoleSuperadmin) || (h.origins != nil && !h.origins.AllowedFor(c.GetHeader("Origin"), c.Request.Host, p.AllowedOrigins)) {
 		closeWith(ws, 4401)
 		return
 	}

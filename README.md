@@ -160,6 +160,10 @@ tersedia tetapi belum terdaftar karena butuh `RefsResolver` dari SIMRS (ID Patie
   nomor panjang (`internal/pkg/observability`). DSN kosong = nonaktif.
 - **Audit**: perubahan dicatat di transaksi yang sama oleh service masing-masing. Pembukaan daftar kunjungan pasien oleh admin
   dicatat sebagai `visit.list_viewed` (tanggal dan jumlah saja), paling sering sekali per 5 menit per pengguna dan tanggal.
+- **Retensi data kunjungan**: `visit.entry` (identitas pasien) yang tanggalnya lebih tua dari masa simpan RS (atau
+  `TRANSCRIPT_RETENTION_DAYS`) dihapus berkala oleh worker bersama transkrip; audit `visit.purged` mencatat jumlahnya.
+- **Superadmin tanpa data klinis**: rute sesi, antrean, review, dan pencarian kode menjawab 403 `CLINICAL_ROLE_REQUIRED`
+  untuk superadmin (`middleware.RequireClinical`).
 
 ## Troubleshooting
 

@@ -20,6 +20,9 @@ type fakeRepo struct {
 	entries map[string]Entry // kunci: client + "|" + no_rawat
 	doctors map[string]uuid.UUID
 	audits  []auditlog.Entry
+
+	purgeResult map[uuid.UUID]int
+	purgedWith  int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -91,6 +94,11 @@ func (f *fakeRepo) ListEntries(_ context.Context, flt EntryFilter) ([]Entry, err
 	return out, nil
 }
 
+func (f *fakeRepo) PurgeOlderThan(_ context.Context, defaultDays int) (map[uuid.UUID]int, error) {
+	f.purgedWith = defaultDays
+	return f.purgeResult, nil
+}
+
 func (f *fakeRepo) EntryByNoRawat(_ context.Context, clientID uuid.UUID, noRawat string) (Entry, bool, error) {
 	e, ok := f.entries[key(clientID, noRawat)]
 	return e, ok, nil
@@ -120,7 +128,7 @@ func TestAgeOn(t *testing.T) {
 
 func TestCreateEntryValidation(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo, jakarta).(*service)
+	svc := NewService(repo, jakarta, 30).(*service)
 	svc.now = fixedNow
 	cid := uuid.New()
 	unit := Unit{ID: uuid.New(), ClientID: cid, Name: "Poli Umum", Active: true}
@@ -169,7 +177,7 @@ func TestCreateEntryValidation(t *testing.T) {
 
 func TestSyncReportsBadItemsPerIndex(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo, jakarta).(*service)
+	svc := NewService(repo, jakarta, 30).(*service)
 	svc.now = fixedNow
 	cid := uuid.New()
 	repo.doctors["D-1"] = uuid.New()
@@ -238,7 +246,7 @@ func TestAdapterReadsQueueOfServedHospital(t *testing.T) {
 
 func TestListEntriesAuditsViewOncePerWindow(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo, jakarta).(*service)
+	svc := NewService(repo, jakarta, 30).(*service)
 	now := fixedNow()
 	svc.now = func() time.Time { return now }
 	cid := uuid.New()
@@ -267,4 +275,26 @@ func TestListEntriesAuditsViewOncePerWindow(t *testing.T) {
 
 	_, err = svc.ListEntries(ctx, admin, EntryQuery{Date: "bukan-tanggal"})
 	assert.ErrorIs(t, err, ErrDateInvalid)
+}
+
+func TestPurgeExpiredAuditsCountPerHospital(t *testing.T) {
+	repo := newFakeRepo()
+	a, b := uuid.New(), uuid.New()
+	repo.purgeResult = map[uuid.UUID]int{a: 3, b: 1}
+	n, err := NewService(repo, jakarta, 30).PurgeExpired(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+	assert.Equal(t, 30, repo.purgedWith, "masa simpan bawaan server diteruskan ke query")
+	require.Len(t, repo.audits, 2)
+	seen := map[uuid.UUID]any{}
+	for _, e := range repo.audits {
+		assert.Equal(t, "visit.purged", e.Action)
+		assert.Equal(t, auditlog.ActorSystem, e.ActorType)
+		seen[e.ClientID] = e.After["count"]
+	}
+	assert.Equal(t, map[uuid.UUID]any{a: 3, b: 1}, seen)
+
+	n, err = NewService(repo, jakarta, 0).PurgeExpired(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, n, "retensi 0 (seed/CLI) tidak menghapus apa pun")
 }

@@ -53,6 +53,17 @@ func errCode(err error) string {
 	return fmt.Sprintf("%T", err)
 }
 
+// logFailure mencatat kegagalan satu tahap. ai-backend yang tidak terjangkau/sibuk adalah gangguan dependensi yang sudah
+// terlihat di status job dan halaman Status Sistem: dicatat sebagai peringatan, bukan error (tidak membanjiri pelacak error).
+func (p *Pipeline) logFailure(msg string, sessionID uuid.UUID, code string, err error) {
+	var ae *aiclient.Error
+	if errors.As(err, &ae) || errors.Is(err, context.DeadlineExceeded) {
+		p.log.Warn(msg, "session_id", sessionID, "code", code)
+		return
+	}
+	p.log.Error(msg, "session_id", sessionID, "code", code, "error", err)
+}
+
 func (p *Pipeline) setJob(ctx context.Context, sessionID uuid.UUID, kind, status, code string) {
 	if err := p.repo.SetJob(ctx, sessionID, kind, status, code); err != nil {
 		p.log.Error("pipeline: set job", "session_id", sessionID, "kind", kind, "error", err)
@@ -86,7 +97,7 @@ func (p *Pipeline) Run(ctx context.Context, sessionID, clientID uuid.UUID) {
 	transcriptID, segments, err := p.stageSTT(ctx, sessionID, clientID)
 	if err != nil {
 		code := errCode(err)
-		p.log.Error("pipeline: stt gagal", "session_id", sessionID, "code", code)
+		p.logFailure("pipeline: stt gagal", sessionID, code, err)
 		p.setJob(ctx, sessionID, "stt", JobFailed, code)
 		p.failFrom(ctx, sessionID, "extract", "skipped_prior_failure")
 		p.finish(ctx, sessionID, clientID, StatusFailed)
@@ -103,7 +114,7 @@ func (p *Pipeline) Run(ctx context.Context, sessionID, clientID uuid.UUID) {
 	res, err := p.ai.Analyze(ctx, aiclient.AnalyzeRequest{Segments: toAISegments(segments)})
 	if err != nil {
 		code := errCode(err)
-		p.log.Error("pipeline: analisis gagal", "session_id", sessionID, "code", code)
+		p.logFailure("pipeline: analisis gagal", sessionID, code, err)
 		p.setJob(ctx, sessionID, "extract", JobFailed, code)
 		p.failFrom(ctx, sessionID, "validate", "skipped_prior_failure")
 		p.finish(ctx, sessionID, clientID, StatusFailed)

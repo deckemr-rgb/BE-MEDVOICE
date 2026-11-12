@@ -17,17 +17,42 @@ type service struct {
 	repo Repository
 	loc  *time.Location
 	now  func() time.Time
+	// retentionDays: masa simpan bawaan server (hari) untuk RS yang tidak mengaturnya sendiri.
+	retentionDays int
 
 	mu     sync.Mutex
 	viewed map[string]time.Time // pelaku + tanggal -> kapan terakhir dicatat di audit
 }
 
-// NewService: loc adalah zona waktu rumah sakit (menentukan "hari ini" pada antrean).
-func NewService(repo Repository, loc *time.Location) Service {
+// NewService: loc adalah zona waktu rumah sakit (menentukan "hari ini" pada antrean); retentionDays adalah masa simpan
+// bawaan data kunjungan (sama dengan retensi transkrip).
+func NewService(repo Repository, loc *time.Location, retentionDays int) Service {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &service{repo: repo, loc: loc, now: time.Now, viewed: map[string]time.Time{}}
+	return &service{repo: repo, loc: loc, now: time.Now, retentionDays: retentionDays, viewed: map[string]time.Time{}}
+}
+
+// PurgeExpired: identitas pasien tidak disimpan lebih lama dari masa simpan RS. Sesi konsultasi lama tetap ada (dengan
+// nomor rawatnya), hanya nama/RM pasien dari antrean yang hilang. Audit mencatat jumlah per RS, tanpa data pasien.
+func (s *service) PurgeExpired(ctx context.Context) (int, error) {
+	if s.retentionDays < 1 {
+		return 0, nil
+	}
+	gone, err := s.repo.PurgeOlderThan(ctx, s.retentionDays)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for clientID, n := range gone {
+		total += n
+		e := auditlog.System(clientID).Entry("visit.purged")
+		e.After = map[string]any{"count": n}
+		if err := s.repo.RecordAudit(ctx, e); err != nil {
+			return total, err
+		}
+	}
+	return total, nil
 }
 
 func norm(s string) string { return strings.TrimSpace(s) }

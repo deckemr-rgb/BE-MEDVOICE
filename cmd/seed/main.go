@@ -90,7 +90,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("TIMEZONE tidak valid: %w", err)
 	}
-	visitsSvc := visits.NewService(visits.NewRepository(pool, auditRepo), loc)
+	visitsSvc := visits.NewService(visits.NewRepository(pool, auditRepo), loc, 0)
 
 	var platformID uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT id FROM tenant.client WHERE is_platform`).Scan(&platformID); err != nil {

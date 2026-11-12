@@ -87,6 +87,9 @@ type Repository interface {
 	// DoctorBySimrsID mencari pengguna aktif RS menurut kode dokter di SIMRS.
 	DoctorBySimrsID(ctx context.Context, clientID uuid.UUID, simrsUserID string) (uuid.UUID, bool, error)
 
+	// PurgeOlderThan menghapus kunjungan yang tanggalnya lebih tua dari masa simpan RS-nya (tenant.client.retention_days,
+	// atau defaultDays bila RS tidak mengaturnya) dan mengembalikan jumlah yang terhapus per RS.
+	PurgeOlderThan(ctx context.Context, defaultDays int) (map[uuid.UUID]int, error)
 	// RecordAudit mencatat kejadian tanpa perubahan data tunggal (ringkasan sinkronisasi).
 	RecordAudit(ctx context.Context, e auditlog.Entry) error
 
@@ -107,6 +110,8 @@ type Service interface {
 	UpdateEntry(ctx context.Context, by auditlog.Actor, id uuid.UUID, req EntryPatch) (EntryResponse, error)
 	// Sync: SIMRS (kunci API) mengirim kunjungan; tiap butir disimpan menurut no_rawat, butir yang salah dilaporkan per indeks.
 	Sync(ctx context.Context, by auditlog.Actor, req SyncRequest) (SyncResponse, error)
+	// PurgeExpired menghapus kunjungan (identitas pasien) yang sudah lewat masa simpan; dipanggil berkala oleh worker.
+	PurgeExpired(ctx context.Context) (int, error)
 }
 
 var (

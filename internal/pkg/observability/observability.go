@@ -87,6 +87,9 @@ func SetUser(ctx context.Context, userID string) {
 	}
 }
 
+// Enabled melaporkan apakah Sentry benar-benar terpasang pada proses ini.
+func Enabled() bool { return active(sentry.CurrentHub()) }
+
 // RecoverPanic mengirim panic beserta stack-nya; mengembalikan true bila Sentry aktif dan event terkirim.
 func RecoverPanic(ctx context.Context, recovered any) bool {
 	hub := hubFrom(ctx)

@@ -34,6 +34,9 @@ type WorkerConfig struct {
 	PurgeEvery    time.Duration // default 1h
 	AudioDir      string
 	MaxWebhookTry int // default 5
+	// ExtraPurge: pembersihan berkala milik fitur lain (mis. data kunjungan lewat retensi), dijalankan bersama purge
+	// transkrip. Mengembalikan jumlah yang dihapus; dihubungkan di cmd/server/wiring.go.
+	ExtraPurge func(ctx context.Context) (int, error)
 }
 
 func NewWorker(repo Repository, pipeline *Pipeline, sender *webhook.Sender, keys *apikey.Hasher, log *slog.Logger, cfg WorkerConfig) *Worker {
@@ -178,6 +181,13 @@ func (w *Worker) purge(ctx context.Context) bool {
 		w.log.Error("worker: purge transkrip", "error", err)
 	} else if n > 0 {
 		w.log.Info("worker: transkrip lewat retensi dihapus", "count", n)
+	}
+	if w.cfg.ExtraPurge != nil {
+		if n, err := w.cfg.ExtraPurge(ctx); err != nil {
+			w.log.Error("worker: purge kunjungan", "error", err)
+		} else if n > 0 {
+			w.log.Info("worker: kunjungan lewat retensi dihapus", "count", n)
+		}
 	}
 	// Folder audio basi (>24 jam, mis. sesi yang tidak pernah diselesaikan) dibuang agar audio pasien tidak tertinggal.
 	entries, err := os.ReadDir(w.cfg.AudioDir)

@@ -424,6 +424,21 @@ func TestEndToEnd(t *testing.T) {
 	c.ok("GET", "/api/v1/admin/visits?date=2020-01-01", nil, adm, 200, &visits)
 	assert.Zero(t, visits.Total, "tanggal lain: kosong")
 
+	// --- retensi: kunjungan lama (identitas pasien) dihapus berkala; kunjungan hari ini tetap ---
+	lama := visit("2020/01/01/0001", doc.ID, "Pasien Lama")
+	lama["visit_date"] = "2020-01-01"
+	c.ok("POST", "/api/v1/admin/visits", lama, adm, 201, nil)
+	purged, err := app.visits.PurgeExpired(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, purged)
+	c.ok("GET", "/api/v1/admin/visits?date=2020-01-01", nil, adm, 200, &visits)
+	assert.Zero(t, visits.Total, "kunjungan lewat masa simpan terhapus")
+	c.ok("GET", "/api/v1/admin/visits", nil, adm, 200, &visits)
+	assert.Equal(t, 5, visits.Total, "kunjungan hari ini tidak tersentuh")
+	code, e = c.do("GET", "/api/v1/queue", nil, sa)
+	assert.Equal(t, 403, code, "superadmin tidak punya akses data klinis")
+	assert.Equal(t, "CLINICAL_ROLE_REQUIRED", e.Error.Code)
+
 	// --- dokter: sesi, audio, selesai, pipeline ---
 	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "budi@rs-uji.example", "password": doc.TemporaryPassword}, nil, 200, &tok)
 	require.True(t, tok.MustChangePassword)
@@ -888,7 +903,8 @@ func TestEndToEnd(t *testing.T) {
 		seen[it.Action] = true
 	}
 	for _, a := range []string{"auth.login", "auth.login_failed", "auth.account_locked", "auth.logout", "admin.password_reset", "user.password_changed",
-		"user.password_reset_requested", "admin.password_reset_rejected", "admin.user_unlocked"} {
+		"user.password_reset_requested", "admin.password_reset_rejected", "admin.user_unlocked", "visit.entry_created", "visit.synced",
+		"visit.list_viewed", "visit.purged"} {
 		assert.True(t, seen[a], "audit memuat %s", a)
 	}
 

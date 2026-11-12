@@ -248,6 +248,27 @@ func (r *repository) DoctorBySimrsID(ctx context.Context, clientID uuid.UUID, si
 	return id, true, nil
 }
 
+func (r *repository) PurgeOlderThan(ctx context.Context, defaultDays int) (map[uuid.UUID]int, error) {
+	rows, err := r.pool.Query(ctx, `WITH gone AS (
+			DELETE FROM visit.entry e USING tenant.client c
+			WHERE c.id = e.client_id AND e.visit_date < current_date - COALESCE(c.retention_days, $1) RETURNING e.client_id)
+		SELECT client_id, count(*) FROM gone GROUP BY client_id`, defaultDays)
+	if err != nil {
+		return nil, fmt.Errorf("visits: hapus kunjungan lewat retensi: %w", err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]int{}
+	for rows.Next() {
+		var id uuid.UUID
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("visits: scan retensi: %w", err)
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 func (r *repository) RecordAudit(ctx context.Context, e auditlog.Entry) error {
 	return r.audit.Record(ctx, nil, e)
 }

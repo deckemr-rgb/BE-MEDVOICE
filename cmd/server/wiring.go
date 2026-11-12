@@ -88,11 +88,13 @@ func buildApp(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicli
 	transcripts.set(consultSvc)
 
 	pipeline := consult.NewPipeline(consultRepo, ai, settings, log)
+	visitsSvc := visits.NewService(visitsRepo, cfg.Location, cfg.Retention.TranscriptDays)
 	worker := consult.NewWorker(consultRepo, pipeline, webhook.NewSender(10*time.Second), keys, log, consult.WorkerConfig{
 		Concurrency: cfg.Worker.Concurrency, PollInterval: cfg.Worker.PollInterval, AudioDir: cfg.Audio.Dir,
+		ExtraPurge: visitsSvc.PurgeExpired,
 	})
 
-	return &app{auth: authSvc, users: usersSvc, tenant: tenantSvc, consult: consultSvc, visits: visits.NewService(visitsRepo, cfg.Location), audit: audit.NewService(auditRepo),
+	return &app{auth: authSvc, users: usersSvc, tenant: tenantSvc, consult: consultSvc, visits: visitsSvc, audit: audit.NewService(auditRepo),
 		origins: origins, limiter: limiter, keys: keys, worker: worker}, nil
 }
 

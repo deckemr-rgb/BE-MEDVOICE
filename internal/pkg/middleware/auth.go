@@ -170,6 +170,18 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 	}
 }
 
+// RequireClinical menolak superadmin pada rute data klinis (sesi, antrean, transkrip, SOAP): pengelola platform tidak
+// punya akses data pasien. Kunci API dan pengguna RS (dokter, admin RS) lolos.
+func RequireClinical() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if p, ok := PrincipalFrom(c); ok && p.HasRole(RoleSuperadmin) {
+			abort(c, http.StatusForbidden, "CLINICAL_ROLE_REQUIRED", "peran ini tidak punya akses data klinis")
+			return
+		}
+		c.Next()
+	}
+}
+
 // RequirePasswordChanged menolak pengguna yang masih memakai kata sandi sementara, kecuali pada rute exempt
 // (pola rute lengkap seperti c.FullPath(), mis. "/api/v1/me/password"). Kunci API tidak terpengaruh.
 func RequirePasswordChanged(exempt ...string) gin.HandlerFunc {

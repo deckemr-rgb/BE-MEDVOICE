@@ -33,9 +33,11 @@ func Logger(log *slog.Logger) gin.HandlerFunc {
 			slog.Int("status", status),
 			slog.Duration("latency", time.Since(start)),
 			slog.String("client_ip", c.ClientIP()),
+		}
+		if observability.Enabled() {
 			// Log akses bukan error tersendiri: penyebabnya sudah dikirim ke Sentry oleh response.Error atau Recovery.
 			// Tanpa penanda ini setiap respons 5xx terhitung dua kali.
-			slog.Bool(observability.AttrSkip, true),
+			attrs = append(attrs, slog.Bool(observability.AttrSkip, true))
 		}
 		if p, ok := PrincipalFrom(c); ok { // kosong untuk rute publik dan request yang ditolak sebelum dikenali
 			attrs = append(attrs, slog.String("client_id", p.ClientID.String()), slog.String("auth", p.Kind))

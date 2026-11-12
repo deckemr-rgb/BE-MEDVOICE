@@ -9,6 +9,12 @@ import (
 // RegisterRoutes mendaftarkan endpoint sesi. authed harus sudah memakai middleware.Authenticate (kunci API atau pengguna).
 func RegisterRoutes(authed *gin.RouterGroup, h *Handler) {
 	user := middleware.RequireUser()
+	admin := authed.Group("/admin/integration", middleware.RequireRole(middleware.RoleAdmin, middleware.RoleSuperadmin))
+	admin.GET("/submissions", h.ListSubmissions)
+	admin.POST("/submissions/:id/retry", h.RetrySubmission)
+
+	// Data klinis: superadmin (pengelola platform) ditolak; ia tidak punya akses data pasien.
+	authed = authed.Group("", middleware.RequireClinical())
 	authed.POST("/sessions", h.Create)
 	authed.GET("/sessions", user, h.ListSessions)
 	authed.GET("/sessions/:id", h.Get)
@@ -25,10 +31,6 @@ func RegisterRoutes(authed *gin.RouterGroup, h *Handler) {
 	authed.POST("/sessions/:id/live", user, h.LiveChunk)
 	authed.GET("/terminology/:system/search", h.SearchCodes)
 	authed.GET("/queue", user, h.Queue)
-
-	admin := authed.Group("/admin/integration", middleware.RequireRole(middleware.RoleAdmin, middleware.RoleSuperadmin))
-	admin.GET("/submissions", h.ListSubmissions)
-	admin.POST("/submissions/:id/retry", h.RetrySubmission)
 }
 
 // RegisterLiveRoutes mendaftarkan WebSocket pratinjau pada grup TANPA Authenticate: autentikasi lewat pesan pertama.
