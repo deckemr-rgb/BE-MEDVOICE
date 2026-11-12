@@ -3,6 +3,7 @@
 //
 //	@title						MedVoice API
 //	@version					0.1.0
+//	@description				Pengelola platform dapat bekerja di dalam sebuah RS dengan header `X-MedVoice-Hospital: <id RS>` (lihat README).
 //	@description				Backend MedVoice: auth, rumah sakit, sesi konsultasi, review SOAP, integrasi SIMRS. Memanggil ai-backend untuk STT/LLM.
 //	@BasePath					/
 //	@schemes					http https

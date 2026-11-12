@@ -144,3 +144,63 @@ func (h *Handler) PlatformApproveResetRequest(c *gin.Context) { h.ApproveResetRe
 //	@Failure	409		{object}	response.Envelope{error=response.ErrorBody}
 //	@Router		/api/v1/platform/hospitals/{hid}/users/password-reset-requests/{rid}/reject [post]
 func (h *Handler) PlatformRejectResetRequest(c *gin.Context) { h.RejectResetRequest(c) }
+
+// PlatformListRoles godoc
+//
+//	@Summary		Daftar peran sebuah RS dan katalog izin (superadmin)
+//	@Description	Sama dengan GET /admin/roles, untuk RS pilihan: peran bawaan dan peran buatan RS itu, dengan izin dan jumlah
+//	@Description	penggunanya. `can_manage` true: pengelola platform boleh membuat dan mengubah peran RS tersebut.
+//	@Tags			platform
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			hid	path		string	true	"ID rumah sakit (UUID)"
+//	@Success		200	{object}	response.Envelope{data=RoleListResponse}
+//	@Failure		404	{object}	response.Envelope{error=response.ErrorBody}
+//	@Router			/api/v1/platform/hospitals/{hid}/roles [get]
+func (h *Handler) PlatformListRoles(c *gin.Context) { h.ListRoles(c) }
+
+// PlatformCreateRole godoc
+//
+//	@Summary	Buat peran di sebuah RS (superadmin)
+//	@Tags		platform
+//	@Accept		json
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param		hid		path		string		true	"ID rumah sakit (UUID)"
+//	@Param		body	body		RoleRequest	true	"Peran"
+//	@Success	201		{object}	response.Envelope{data=Role}
+//	@Failure	400		{object}	response.Envelope{error=response.ErrorBody}
+//	@Failure	409		{object}	response.Envelope{error=response.ErrorBody}
+//	@Router		/api/v1/platform/hospitals/{hid}/roles [post]
+func (h *Handler) PlatformCreateRole(c *gin.Context) { h.CreateRole(c) }
+
+// PlatformUpdateRole godoc
+//
+//	@Summary		Ubah peran sebuah RS (superadmin)
+//	@Description	Hanya peran buatan RS; peran bawaan terkunci (409 ROLE_SYSTEM_LOCKED).
+//	@Tags			platform
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			hid		path		string		true	"ID rumah sakit (UUID)"
+//	@Param			code	path		string		true	"Kode peran"
+//	@Param			body	body		RolePatch	true	"Perubahan"
+//	@Success		200		{object}	response.Envelope{data=Role}
+//	@Failure		404		{object}	response.Envelope{error=response.ErrorBody}
+//	@Failure		409		{object}	response.Envelope{error=response.ErrorBody}
+//	@Router			/api/v1/platform/hospitals/{hid}/roles/{code} [put]
+func (h *Handler) PlatformUpdateRole(c *gin.Context) { h.UpdateRole(c) }
+
+// PlatformDeleteRole godoc
+//
+//	@Summary	Hapus peran sebuah RS (superadmin)
+//	@Tags		platform
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param		hid		path		string	true	"ID rumah sakit (UUID)"
+//	@Param		code	path		string	true	"Kode peran"
+//	@Success	200		{object}	response.Envelope{data=map[string]bool}
+//	@Failure	404		{object}	response.Envelope{error=response.ErrorBody}
+//	@Failure	409		{object}	response.Envelope{error=response.ErrorBody}	"ROLE_IN_USE"
+//	@Router		/api/v1/platform/hospitals/{hid}/roles/{code} [delete]
+func (h *Handler) PlatformDeleteRole(c *gin.Context) { h.DeleteRole(c) }

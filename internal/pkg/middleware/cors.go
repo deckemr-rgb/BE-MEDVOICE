@@ -138,7 +138,7 @@ func (o *Origins) known(ctx context.Context) map[string]struct{} {
 
 var (
 	corsMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
-	corsHeaders = "Authorization, Content-Type, X-API-Key, " + HeaderRequestID
+	corsHeaders = "Authorization, Content-Type, X-API-Key, " + HeaderHospital + ", " + HeaderRequestID
 	corsExpose  = HeaderRequestID + ", Retry-After"
 )
 

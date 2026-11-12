@@ -60,6 +60,8 @@ func TestForbiddenMatrix(t *testing.T) {
 		{"superadmin ke pencarian kode", superadmin, http.MethodGet, "/api/v1/terminology/ICD10/search"},
 		{"admin ke sinkronisasi (hanya kunci API)", admin, http.MethodPost, "/api/v1/visits/sync"},
 		{"dokter ke daftar peran", doctor, http.MethodGet, "/api/v1/admin/roles"},
+		{"admin ke peran RS lain", admin, http.MethodGet, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/roles"},
+		{"admin membuat peran di RS lain", admin, http.MethodPost, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/roles"},
 		{"superadmin membuat peran RS", superadmin, http.MethodPost, "/api/v1/admin/roles"},
 		{"superadmin ke integrasi", superadmin, http.MethodGet, "/api/v1/admin/integration"},
 		{"superadmin ke pengaturan RS", superadmin, http.MethodGet, "/api/v1/admin/settings"},

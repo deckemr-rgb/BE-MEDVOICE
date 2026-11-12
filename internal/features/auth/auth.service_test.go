@@ -408,3 +408,51 @@ func TestSuperadminIsNotRateLimited(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, p.RateLimit, "0 = middleware tidak menerapkan batas")
 }
+
+func TestPlatformManagerWorksInsideAHospital(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	platform := identity.Client{ID: uuid.New(), Name: "medvoice-platform", IsPlatform: true, Active: true}
+	f.clients.clients[platform.ID] = platform
+	hash, _ := password.Hash("rahasia-superadmin")
+	sa := identity.Account{ID: uuid.New(), ClientID: platform.ID, Username: "sa", Email: "sa@p.example", Role: "superadmin", PasswordHash: hash, Active: true,
+		Permissions: []string{middleware.PermHospitalManage, middleware.PermSystemRead, middleware.PermUserManage, middleware.PermAuditRead}}
+	f.users.accounts = append(f.users.accounts, sa)
+	res, err := f.svc.Login(ctx, LoginRequest{Username: "sa", Password: "rahasia-superadmin"}, "ip")
+	require.NoError(t, err)
+
+	p, err := f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken})
+	require.NoError(t, err)
+	assert.Equal(t, platform.ID, p.ClientID)
+	assert.False(t, p.ActingInHospital)
+	assert.False(t, p.Can(middleware.PermVisitManage), "tanpa konteks RS: tidak ada izin data rumah sakit")
+
+	p, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken, Hospital: f.client.ID.String()})
+	require.NoError(t, err)
+	assert.True(t, p.ActingInHospital)
+	assert.Equal(t, f.client.ID, p.ClientID, "data dan audit request ini milik RS yang dipilih")
+	assert.Equal(t, "rs-uji", p.ClientName)
+	assert.Equal(t, platform.ID, p.HomeClientID)
+	assert.Equal(t, sa.ID, p.UserID, "pelaku tetap akun superadmin")
+	for _, perm := range middleware.HospitalPermissions {
+		assert.True(t, p.Can(perm), perm)
+	}
+	assert.True(t, p.Can(middleware.PermHospitalManage) && p.Can(middleware.PermSystemRead), "izin platform tetap ada")
+
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken, Hospital: uuid.NewString()})
+	assert.ErrorIs(t, err, ErrHospitalContextNotFound)
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken, Hospital: "bukan-uuid"})
+	assert.ErrorIs(t, err, ErrHospitalContextNotFound)
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken, Hospital: platform.ID.String()})
+	assert.ErrorIs(t, err, ErrHospitalContextNotFound, "client platform bukan rumah sakit")
+
+	// Pengguna RS (dokter/admin) tidak bisa memakai header ini untuk masuk ke RS lain.
+	doc, err := f.svc.Login(ctx, LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+	require.NoError(t, err)
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: doc.AccessToken, Hospital: f.client.ID.String()})
+	assert.ErrorIs(t, err, ErrHospitalContextForbidden)
+	// Kunci API mengabaikannya: tetap RS pemilik kunci.
+	key, err := f.svc.Authenticate(ctx, middleware.Credentials{APIKey: f.rawKey, Hospital: uuid.NewString()})
+	require.NoError(t, err)
+	assert.Equal(t, f.client.ID, key.ClientID)
+}

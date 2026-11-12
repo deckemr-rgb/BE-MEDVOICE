@@ -216,13 +216,22 @@ func (s *service) DeleteRole(ctx context.Context, by auditlog.Actor, clientID uu
 //	@Failure		403	{object}	response.Envelope{error=response.ErrorBody}
 //	@Router			/api/v1/admin/roles [get]
 func (h *Handler) ListRoles(c *gin.Context) {
+	cid, ok := h.targetClient(c)
+	if !ok {
+		return
+	}
 	p, _ := middleware.PrincipalFrom(c)
-	roles, perms, err := h.svc.ListRoles(c.Request.Context(), p.ClientID)
+	roles, perms, err := h.svc.ListRoles(c.Request.Context(), cid)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	response.JSON(c, http.StatusOK, RoleListResponse{Roles: roles, Permissions: perms, CanManage: p.Can(middleware.PermRoleManage)})
+	// Peran RS sendiri: butuh role:manage. Lewat pintu platform (:hid): pengelola platform boleh mengelola peran RS itu.
+	manage := p.Can(middleware.PermRoleManage)
+	if c.Param("hid") != "" {
+		manage = p.Can(middleware.PermHospitalManage)
+	}
+	response.JSON(c, http.StatusOK, RoleListResponse{Roles: roles, Permissions: perms, CanManage: manage})
 }
 
 // CreateRole godoc
@@ -245,12 +254,16 @@ func (h *Handler) CreateRole(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	cid, ok := h.targetClient(c)
+	if !ok {
+		return
+	}
 	p, _ := middleware.PrincipalFrom(c)
 	if !p.CanGrant(req.Permissions) {
 		response.Error(c, ErrRoleEscalation)
 		return
 	}
-	out, err := h.svc.CreateRole(c.Request.Context(), actorOf(p), p.ClientID, req)
+	out, err := h.svc.CreateRole(c.Request.Context(), actorOf(p), cid, req)
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -281,12 +294,16 @@ func (h *Handler) UpdateRole(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	cid, ok := h.targetClient(c)
+	if !ok {
+		return
+	}
 	p, _ := middleware.PrincipalFrom(c)
 	if req.Permissions != nil && !p.CanGrant(*req.Permissions) {
 		response.Error(c, ErrRoleEscalation)
 		return
 	}
-	out, err := h.svc.UpdateRole(c.Request.Context(), actorOf(p), p.ClientID, c.Param("code"), req)
+	out, err := h.svc.UpdateRole(c.Request.Context(), actorOf(p), cid, c.Param("code"), req)
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -307,8 +324,12 @@ func (h *Handler) UpdateRole(c *gin.Context) {
 //	@Failure		409		{object}	response.Envelope{error=response.ErrorBody}
 //	@Router			/api/v1/admin/roles/{code} [delete]
 func (h *Handler) DeleteRole(c *gin.Context) {
+	cid, ok := h.targetClient(c)
+	if !ok {
+		return
+	}
 	p, _ := middleware.PrincipalFrom(c)
-	if err := h.svc.DeleteRole(c.Request.Context(), actorOf(p), p.ClientID, c.Param("code")); err != nil {
+	if err := h.svc.DeleteRole(c.Request.Context(), actorOf(p), cid, c.Param("code")); err != nil {
 		response.Error(c, err)
 		return
 	}

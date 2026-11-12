@@ -50,4 +50,11 @@ func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	platform.PUT("/:id", h.PlatformUpdate)
 	platform.POST("/:id/reset-password", h.PlatformResetPassword)
 	platform.POST("/:id/unlock", h.PlatformUnlock)
+
+	// Pengelola platform juga boleh melihat dan mengelola peran RS mana pun.
+	proles := authed.Group("/platform/hospitals/:hid/roles", middleware.RequirePermission(middleware.PermHospitalManage))
+	proles.GET("", h.PlatformListRoles)
+	proles.POST("", h.PlatformCreateRole)
+	proles.PUT("/:code", h.PlatformUpdateRole)
+	proles.DELETE("/:code", h.PlatformDeleteRole)
 }

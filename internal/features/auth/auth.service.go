@@ -186,9 +186,15 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 	if widget { // token widget: hanya izin klinis yang memang dimiliki pemiliknya
 		p.Permissions = intersect(acc.Permissions, middleware.WidgetPermissions)
 	}
+	p.HomeClientID = acc.ClientID
 	p.RateLimit = s.Config.UserRatePerMin // batas RS (client.RateLimit) hanya untuk kunci API
 	if p.Can(middleware.PermHospitalManage) {
 		p.RateLimit = 0 // pengelola platform tidak dibatasi (0 = tanpa batas); login tetap dibatasi LOGIN_RATE_PER_MIN
+	}
+	if cred.Hospital != "" && !widget {
+		if err := s.enterHospital(ctx, &p, cred.Hospital); err != nil {
+			return middleware.Principal{}, err
+		}
 	}
 	p.TokenID, p.TokenExpiresAt = claims.ID, claims.ExpiresAt
 	p.MustChangePassword = acc.MustChangePassword && !widget
@@ -199,6 +205,39 @@ func principalFor(c identity.Client, kind string, a identity.Account, scope uuid
 	return middleware.Principal{Kind: kind, ClientID: c.ID, ClientName: c.Name, Adapter: c.Adapter, AllowedOrigins: c.AllowedOrigins,
 		MonthlyQuota: c.MonthlyQuota, RateLimit: c.RateLimit, UserID: a.ID, Username: a.Username, SimrsUserID: a.SimrsUserID, Role: a.Role,
 		SessionScope: scope, IP: ip}
+}
+
+// enterHospital menjadikan RS hid sebagai konteks request: hanya pengelola platform (hospital:manage). Data, adapter,
+// kuota, dan audit request itu menjadi milik RS tersebut, dan ia memegang seluruh izin rumah sakit di sana; pelaku
+// (UserID) tetap akun superadmin, jadi setiap tindakannya tercatat atas namanya di audit RS itu.
+func (s *service) enterHospital(ctx context.Context, p *middleware.Principal, hid string) error {
+	if !p.Can(middleware.PermHospitalManage) {
+		return ErrHospitalContextForbidden
+	}
+	id, err := uuid.Parse(hid)
+	if err != nil {
+		return ErrHospitalContextNotFound
+	}
+	target, err := s.Clients.GetClient(ctx, id)
+	if err != nil {
+		if errors.Is(err, identity.ErrClientNotFound) {
+			return ErrHospitalContextNotFound
+		}
+		return err
+	}
+	if target.IsPlatform {
+		return ErrHospitalContextNotFound
+	}
+	p.ClientID, p.ClientName, p.Adapter, p.MonthlyQuota = target.ID, target.Name, target.Adapter, target.MonthlyQuota
+	p.ActingInHospital = true
+	perms := slices.Clone(p.Permissions)
+	for _, perm := range middleware.HospitalPermissions {
+		if !slices.Contains(perms, perm) {
+			perms = append(perms, perm)
+		}
+	}
+	p.Permissions = perms
+	return nil
 }
 
 func intersect(have, allowed []string) []string {

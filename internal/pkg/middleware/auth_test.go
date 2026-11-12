@@ -14,6 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+
+	"medvoice-server/internal/pkg/apperror"
 )
 
 type fakeAuth struct {
@@ -22,6 +24,12 @@ type fakeAuth struct {
 }
 
 func (f fakeAuth) Authenticate(_ context.Context, c Credentials) (Principal, error) {
+	switch c.Hospital {
+	case "terlarang":
+		return Principal{}, apperror.Forbidden("HOSPITAL_CONTEXT_FORBIDDEN", "hanya pengelola platform")
+	case "tidak-ada":
+		return Principal{}, apperror.NotFound("HOSPITAL_NOT_FOUND", "rumah sakit tidak ditemukan")
+	}
 	if p, ok := f.byKey[c.APIKey]; ok && c.APIKey != "" {
 		return p, nil
 	}
@@ -209,4 +217,15 @@ func TestCanGrantBlocksAdministrativeEscalation(t *testing.T) {
 	platform := Principal{Kind: KindUser, Permissions: []string{PermHospitalManage, PermUserManage}}
 	assert.True(t, platform.CanGrant([]string{PermIntegrationManage, PermSettingsManage, PermRoleManage}), "pengelola platform boleh memasang peran RS apa pun")
 	assert.True(t, Principal{}.CanGrant(nil))
+}
+
+func TestHospitalContextErrorsAreNotTreatedAsLoggedOut(t *testing.T) {
+	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Role: RoleDoctor}
+	r := newApp(fakeAuth{byToken: map[string]Principal{"tok": doctor}}, fakeLimiter{true})
+	h := map[string]string{"Authorization": "Bearer tok", HeaderHospital: "terlarang"}
+	assert.Equal(t, 403, do(r, "/api/any", h), "konteks RS ditolak: 403, bukan 401 (sesi tetap sah)")
+	h[HeaderHospital] = "tidak-ada"
+	assert.Equal(t, 404, do(r, "/api/any", h))
+	delete(h, HeaderHospital)
+	assert.Equal(t, 200, do(r, "/api/any", h))
 }

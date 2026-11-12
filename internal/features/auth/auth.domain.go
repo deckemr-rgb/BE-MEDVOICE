@@ -77,4 +77,7 @@ var (
 	ErrUnauthenticated    = apperror.Unauthorized("UNAUTHENTICATED", "kredensial tidak valid atau kedaluwarsa")
 	ErrAccountLocked      = apperror.TooManyRequests("AUTH_ACCOUNT_LOCKED", "akun terkunci sementara karena terlalu banyak percobaan masuk yang gagal; coba lagi nanti atau hubungi admin")
 	ErrUserLoginRequired  = apperror.Forbidden("USER_LOGIN_REQUIRED", "endpoint ini membutuhkan login pengguna")
+	// Konteks rumah sakit (header X-MedVoice-Hospital) hanya untuk pengelola platform.
+	ErrHospitalContextForbidden = apperror.Forbidden("HOSPITAL_CONTEXT_FORBIDDEN", "hanya pengelola platform yang dapat bekerja di rumah sakit lain")
+	ErrHospitalContextNotFound  = apperror.NotFound("HOSPITAL_NOT_FOUND", "rumah sakit tidak ditemukan")
 )

@@ -1164,6 +1164,11 @@ definitions:
     type: object
   users.MeResponse:
     properties:
+      acting_hospital:
+        description: |-
+          ActingHospital: kode RS yang sedang dijadikan konteks oleh pengelola platform (header X-MedVoice-Hospital);
+          kosong = bekerja di client-nya sendiri. Saat terisi, permissions memuat seluruh izin rumah sakit itu.
+        type: string
       client:
         type: string
       consent_text:
@@ -1706,8 +1711,9 @@ definitions:
     type: object
 info:
   contact: {}
-  description: 'Backend MedVoice: auth, rumah sakit, sesi konsultasi, review SOAP,
-    integrasi SIMRS. Memanggil ai-backend untuk STT/LLM.'
+  description: |-
+    Pengelola platform dapat bekerja di dalam sebuah RS dengan header `X-MedVoice-Hospital: <id RS>` (lihat README).
+    Backend MedVoice: auth, rumah sakit, sesi konsultasi, review SOAP, integrasi SIMRS. Memanggil ai-backend untuk STT/LLM.
   title: MedVoice API
   version: 0.1.0
 paths:
@@ -3401,6 +3407,199 @@ paths:
       security:
       - BearerAuth: []
       summary: Ubah status/batas rumah sakit
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/roles:
+    get:
+      description: |-
+        Sama dengan GET /admin/roles, untuk RS pilihan: peran bawaan dan peran buatan RS itu, dengan izin dan jumlah
+        penggunanya. `can_manage` true: pengelola platform boleh membuat dan mengubah peran RS tersebut.
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.RoleListResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar peran sebuah RS dan katalog izin (superadmin)
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: Peran
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.RoleRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.Role'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buat peran di sebuah RS (superadmin)
+      tags:
+      - platform
+  /api/v1/platform/hospitals/{hid}/roles/{code}:
+    delete:
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: Kode peran
+        in: path
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: ROLE_IN_USE
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Hapus peran sebuah RS (superadmin)
+      tags:
+      - platform
+    put:
+      consumes:
+      - application/json
+      description: Hanya peran buatan RS; peran bawaan terkunci (409 ROLE_SYSTEM_LOCKED).
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: Kode peran
+        in: path
+        name: code
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.RolePatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.Role'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah peran sebuah RS (superadmin)
       tags:
       - platform
   /api/v1/platform/hospitals/{hid}/users:

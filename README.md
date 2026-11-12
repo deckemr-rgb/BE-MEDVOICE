@@ -185,6 +185,12 @@ Rute memeriksa **izin** (`middleware.RequirePermission("soap:approve")`), bukan 
 - **Pengelola terakhir**: setiap client harus tetap punya minimal satu pengguna aktif ber-izin `user:manage`; dijaga service
   dan trigger database (`users_last_manager`).
 - `GET /me` mengembalikan `permissions`; frontend menampilkan menu dan tombol menurut daftar itu.
+- **Superadmin bekerja di dalam RS**: pengelola platform (`hospital:manage`) mengirim header `X-MedVoice-Hospital: <id RS>`
+  untuk bekerja sebagai pengelola penuh RS itu: seluruh endpoint `/admin/*` dan klinis berlaku atas data RS tersebut,
+  dengan seluruh izin rumah sakit. Pelaku tetap akun superadmin, jadi tindakannya tercatat atas namanya di audit RS itu.
+  Pengguna lain yang mengirim header ini ditolak (403 `HOSPITAL_CONTEXT_FORBIDDEN`); kunci API dan token widget mengabaikannya.
+  Tanpa header, superadmin hanya memegang izin platform (tanpa data pasien). Peran RS juga bisa dikelola lewat
+  `/platform/hospitals/{hid}/roles`.
 
 ## Troubleshooting
 

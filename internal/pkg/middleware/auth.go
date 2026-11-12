@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"medvoice-server/internal/pkg/apperror"
 	"medvoice-server/internal/pkg/observability"
 )
 
@@ -56,6 +57,16 @@ var ClinicalPermissions = []string{PermQueueView, PermSessionRecord, PermSession
 // membaca statusnya, dan mengirim SOAP final. Review dan persetujuan SOAP tetap hanya oleh pengguna.
 var APIKeyPermissions = []string{PermSessionRecord, PermSessionRead, PermSOAPSubmit}
 
+// HospitalPermissions: seluruh izin ber-scope rumah sakit. Pengelola platform yang memilih sebuah RS sebagai konteks
+// (header HeaderHospital) memegang semuanya di RS itu.
+var HospitalPermissions = []string{PermQueueView, PermSessionRecord, PermSessionRead, PermSOAPEdit, PermSOAPApprove, PermSOAPSubmit,
+	PermVisitManage, PermUserManage, PermRoleManage, PermIntegrationManage, PermSettingsManage, PermAuditRead}
+
+// HeaderHospital: pengelola platform (izin hospital:manage) mengirim ID rumah sakit di header ini untuk bekerja DI DALAM
+// RS tersebut: request diperlakukan seolah datang dari pengelola penuh RS itu (data, izin, dan audit milik RS itu),
+// tetapi pelakunya tetap akun superadmin. Diabaikan untuk kunci API dan token widget; ditolak untuk pengguna lain.
+const HeaderHospital = "X-MedVoice-Hospital"
+
 // WidgetPermissions: batas atas izin token widget (satu sesi). Izin efektifnya adalah irisan dengan izin pemilik token.
 var WidgetPermissions = []string{PermSessionRecord, PermSessionRead, PermSOAPEdit, PermSOAPApprove, PermSOAPSubmit}
 
@@ -86,6 +97,10 @@ type Principal struct {
 	MustChangePassword bool
 	// Permissions: izin efektif request ini (dari peran pengguna, set tetap kunci API, atau irisan untuk token widget).
 	Permissions []string
+	// HomeClientID: client asal akun. Berbeda dari ClientID hanya saat pengelola platform bekerja di dalam sebuah RS
+	// (ActingInHospital): ClientID/ClientName/Adapter/MonthlyQuota lalu milik RS itu.
+	HomeClientID     uuid.UUID
+	ActingInHospital bool
 }
 
 func (p Principal) IsUser() bool   { return p.Kind == KindUser }
@@ -134,6 +149,8 @@ type Credentials struct {
 	APIKey      string
 	BearerToken string
 	IP          string
+	// Hospital: nilai header HeaderHospital (ID RS yang dijadikan konteks oleh pengelola platform); kosong = tidak ada.
+	Hospital string
 }
 
 // Authenticator memverifikasi kredensial menjadi Principal. Dipenuhi service fitur auth.
@@ -152,7 +169,7 @@ type RateLimiter interface {
 // API, per orang untuk pengguna login).
 func Authenticate(a Authenticator, origins *Origins, limiter RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		cred := Credentials{APIKey: strings.TrimSpace(c.GetHeader("X-API-Key")), IP: c.ClientIP()}
+		cred := Credentials{APIKey: strings.TrimSpace(c.GetHeader("X-API-Key")), IP: c.ClientIP(), Hospital: strings.TrimSpace(c.GetHeader(HeaderHospital))}
 		if scheme, raw, ok := strings.Cut(c.GetHeader("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
 			cred.BearerToken = strings.TrimSpace(raw)
 		}
@@ -162,6 +179,12 @@ func Authenticate(a Authenticator, origins *Origins, limiter RateLimiter) gin.Ha
 		}
 		p, err := a.Authenticate(c.Request.Context(), cred)
 		if err != nil {
+			// Kredensialnya sah tetapi konteks RS yang diminta ditolak/tidak ada: jawab apa adanya (403/404), bukan 401,
+			// supaya klien tidak mengira sesinya berakhir.
+			if ae := apperror.From(err); ae.Kind == apperror.KindForbidden || ae.Kind == apperror.KindNotFound {
+				abort(c, apperror.HTTPStatus(ae.Kind), ae.Code, ae.Message)
+				return
+			}
 			abort(c, http.StatusUnauthorized, "UNAUTHENTICATED", "kredensial tidak valid atau kedaluwarsa")
 			return
 		}

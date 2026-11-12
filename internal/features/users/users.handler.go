@@ -210,6 +210,9 @@ func (h *Handler) Me(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
+	if p.ActingInHospital {
+		out.ActingHospital = p.ClientName
+	}
 	response.JSON(c, http.StatusOK, out)
 }
 

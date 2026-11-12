@@ -883,6 +883,64 @@ func TestEndToEnd(t *testing.T) {
 	assert.Equal(t, 403, code)
 	code, _ = c.do("GET", "/api/v1/admin/audit", nil, hr)
 	assert.Equal(t, 403, code, "tanpa audit:read")
+	// Superadmin melihat dan mengelola peran RS lewat pintu platform; peran itu milik RS tersebut, bukan platform.
+	proles := "/api/v1/platform/hospitals/" + hosp.ID.String() + "/roles"
+	c.ok("GET", proles, nil, sa, 200, &roleList)
+	assert.True(t, roleList.CanManage)
+	assert.Len(t, roleList.Roles, 4, "dokter, admin, dan dua peran buatan RS ini")
+	var auditor struct {
+		Code string `json:"code"`
+	}
+	c.ok("POST", proles, map[string]any{"label": "Auditor", "permissions": []string{"audit:read"}}, sa, 201, &auditor)
+	c.ok("PUT", proles+"/"+auditor.Code, map[string]any{"description": "hanya membaca log audit"}, sa, 200, nil)
+	c.ok("GET", "/api/v1/admin/roles", nil, adm, 200, &roleList)
+	assert.Len(t, roleList.Roles, 5, "admin RS melihat peran yang dibuat superadmin untuk RS-nya")
+	c.ok("GET", "/api/v1/admin/roles", nil, sa, 200, &roleList)
+	require.Len(t, roleList.Roles, 1, "client platform: hanya peran superadmin")
+	assert.False(t, roleList.CanManage, "peran platform tidak bisa diubah")
+	code, _ = c.do("GET", "/api/v1/platform/hospitals/"+uuid.NewString()+"/roles", nil, sa)
+	assert.Equal(t, 404, code, "RS tidak dikenal")
+	c.ok("DELETE", proles+"/"+auditor.Code, nil, sa, 200, nil)
+	// Superadmin "bisa semuanya": dengan memilih RS sebagai konteks (header), ia bekerja sebagai pengelola penuh RS itu.
+	inRS := map[string]string{"Authorization": sa["Authorization"], "X-MedVoice-Hospital": hosp.ID.String()}
+	var meCtx struct {
+		Client         string   `json:"client"`
+		ActingHospital string   `json:"acting_hospital"`
+		Permissions    []string `json:"permissions"`
+	}
+	c.ok("GET", "/api/v1/me", nil, inRS, 200, &meCtx)
+	assert.Equal(t, "rs-uji", meCtx.ActingHospital)
+	assert.Contains(t, meCtx.Permissions, "visit:manage")
+	assert.Contains(t, meCtx.Permissions, "hospital:manage")
+	c.ok("GET", "/api/v1/admin/integration", nil, inRS, 200, &integ)
+	require.Len(t, integ.Keys, 1, "integrasi milik rs-uji, bukan client platform")
+	c.ok("GET", "/api/v1/admin/visits", nil, inRS, 200, &visits)
+	assert.Equal(t, 5, visits.Total, "antrean rs-uji")
+	c.ok("GET", "/api/v1/admin/settings", nil, inRS, 200, nil)
+	c.ok("GET", "/api/v1/admin/roles", nil, inRS, 200, &roleList)
+	assert.True(t, roleList.CanManage)
+	var unitByPlatform struct {
+		ID uuid.UUID `json:"id"`
+	}
+	c.ok("POST", "/api/v1/admin/units", map[string]any{"name": "Poli Gigi"}, inRS, 201, &unitByPlatform)
+	c.ok("GET", "/api/v1/queue", nil, inRS, 200, nil)
+	var ctxAudit struct {
+		Items []struct {
+			Action  string `json:"action"`
+			ActorID string `json:"actor_id"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/audit?limit=5", nil, adm, 200, &ctxAudit)
+	require.NotEmpty(t, ctxAudit.Items)
+	assert.Equal(t, "visit.unit_created", ctxAudit.Items[0].Action, "tindakan superadmin tercatat di audit RS itu")
+	code, e = c.do("GET", "/api/v1/admin/visits", nil, map[string]string{"Authorization": adm["Authorization"], "X-MedVoice-Hospital": hosp.ID.String()})
+	assert.Equal(t, 403, code, "admin RS tidak bisa memakai konteks RS")
+	assert.Equal(t, "HOSPITAL_CONTEXT_FORBIDDEN", e.Error.Code)
+	code, e = c.do("GET", "/api/v1/me", nil, map[string]string{"Authorization": sa["Authorization"], "X-MedVoice-Hospital": uuid.NewString()})
+	assert.Equal(t, 404, code)
+	assert.Equal(t, "HOSPITAL_NOT_FOUND", e.Error.Code)
+	code, _ = c.do("GET", "/api/v1/admin/visits", nil, sa)
+	assert.Equal(t, 403, code, "tanpa konteks RS: client platform tidak punya data pasien")
 	// Superadmin boleh memasang peran RS apa pun lewat pintu platform.
 	c.ok("PUT", "/api/v1/platform/hospitals/"+hosp.ID.String()+"/users/"+ners.ID.String(), map[string]any{"role": "dokter"}, sa, 200, nil)
 	c.ok("DELETE", "/api/v1/admin/roles/"+perawatRole.Code, nil, adm, 200, nil)

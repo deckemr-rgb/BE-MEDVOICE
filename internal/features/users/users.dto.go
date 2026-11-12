@@ -103,6 +103,9 @@ type MeResponse struct {
 	ConsentText string     `json:"consent_text,omitempty"`
 	// MustChangePassword true: semua endpoint selain profil, ganti kata sandi, dan logout ditolak (AUTH_PASSWORD_CHANGE_REQUIRED).
 	MustChangePassword bool `json:"must_change_password"`
+	// ActingHospital: kode RS yang sedang dijadikan konteks oleh pengelola platform (header X-MedVoice-Hospital);
+	// kosong = bekerja di client-nya sendiri. Saat terisi, permissions memuat seluruh izin rumah sakit itu.
+	ActingHospital string `json:"acting_hospital,omitempty"`
 	// Permissions: izin efektif pengguna (mis. "soap:approve"). Frontend menampilkan menu dan tombol menurut daftar ini;
 	// server tetap memeriksa izin di setiap endpoint.
 	Permissions []string `json:"permissions" example:"queue:view,session:record"`
