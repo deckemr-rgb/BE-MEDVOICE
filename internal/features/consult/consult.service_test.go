@@ -13,6 +13,7 @@ import (
 	"medvoice-server/internal/pkg/auditlog"
 	"medvoice-server/internal/pkg/middleware"
 	"medvoice-server/internal/pkg/simrs"
+	"medvoice-server/internal/pkg/simrs/simrstest"
 )
 
 // fakeRepo: hanya metode yang dibutuhkan test; sisanya panic bila terpanggil (embedding nil).
@@ -84,7 +85,7 @@ func (fakeTokens) IssueWidgetToken(uuid.UUID, uuid.UUID, uuid.UUID) (string, tim
 type fakeAI struct{ AI }
 
 func newSvc(repo *fakeRepo) Service {
-	return NewService(Deps{Repo: repo, AI: fakeAI{}, Adapters: simrs.NewRegistry(simrs.NewMock()), Users: fakeUsers{}, Tokens: fakeTokens{},
+	return NewService(Deps{Repo: repo, AI: fakeAI{}, Adapters: simrs.NewRegistry(simrstest.NewMock()), Users: fakeUsers{}, Tokens: fakeTokens{},
 		Settings: Settings{AudioDir: "./.local/test-audio", MaxAudioBytes: 1 << 20, RetentionDays: 30, Location: time.UTC}})
 }
 

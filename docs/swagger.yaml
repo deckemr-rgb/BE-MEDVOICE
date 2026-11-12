@@ -736,7 +736,7 @@ definitions:
   tenant.AdapterRequest:
     properties:
       adapter:
-        example: mock
+        example: internal
         maxLength: 40
         type: string
     required:
@@ -1340,6 +1340,247 @@ definitions:
       username:
         type: string
     type: object
+  visits.EntryListResponse:
+    properties:
+      date:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/visits.EntryResponse'
+        type: array
+      total:
+        type: integer
+    type: object
+  visits.EntryPatch:
+    properties:
+      birth_date:
+        maxLength: 10
+        type: string
+      complaint:
+        maxLength: 300
+        type: string
+      doctor_id:
+        type: string
+      patient_name:
+        maxLength: 200
+        type: string
+      patient_rm:
+        maxLength: 40
+        type: string
+      sex:
+        type: string
+      state:
+        type: string
+      unit_id:
+        type: string
+      visit_date:
+        maxLength: 10
+        type: string
+      visit_time:
+        maxLength: 5
+        type: string
+    type: object
+  visits.EntryRequest:
+    properties:
+      birth_date:
+        example: "1974-03-02"
+        maxLength: 10
+        type: string
+      complaint:
+        maxLength: 300
+        type: string
+      doctor_id:
+        type: string
+      no_rawat:
+        example: 2026/11/12/0001
+        maxLength: 100
+        type: string
+      patient_name:
+        maxLength: 200
+        type: string
+      patient_rm:
+        example: 00-12-45-88
+        maxLength: 40
+        type: string
+      sex:
+        enum:
+        - L
+        - P
+        type: string
+      state:
+        description: State kosong = menunggu.
+        enum:
+        - menunggu
+        - belum_hadir
+        - batal
+        type: string
+      unit_id:
+        type: string
+      visit_date:
+        description: VisitDate kosong = hari ini (zona waktu RS).
+        example: "2026-11-12"
+        maxLength: 10
+        type: string
+      visit_time:
+        example: "08:20"
+        maxLength: 5
+        type: string
+    required:
+    - birth_date
+    - doctor_id
+    - no_rawat
+    - patient_name
+    - patient_rm
+    - sex
+    - unit_id
+    type: object
+  visits.EntryResponse:
+    properties:
+      age:
+        description: 'Age: umur dalam tahun pada tanggal kunjungan.'
+        type: integer
+      birth_date:
+        type: string
+      complaint:
+        type: string
+      doctor:
+        type: string
+      doctor_id:
+        type: string
+      id:
+        type: string
+      no_rawat:
+        type: string
+      patient_name:
+        type: string
+      patient_rm:
+        type: string
+      sex:
+        enum:
+        - L
+        - P
+        type: string
+      state:
+        enum:
+        - menunggu
+        - belum_hadir
+        - batal
+        type: string
+      unit:
+        type: string
+      unit_id:
+        type: string
+      visit_date:
+        type: string
+      visit_time:
+        type: string
+    type: object
+  visits.SyncError:
+    properties:
+      code:
+        example: VISIT_DOCTOR_INVALID
+        type: string
+      index:
+        type: integer
+      message:
+        type: string
+      no_rawat:
+        type: string
+    type: object
+  visits.SyncItem:
+    properties:
+      birth_date:
+        example: "1974-03-02"
+        type: string
+      complaint:
+        type: string
+      doctor_simrs_id:
+        example: D-0001
+        type: string
+      no_rawat:
+        example: 2026/11/12/0001
+        type: string
+      patient_name:
+        type: string
+      patient_rm:
+        type: string
+      sex:
+        enum:
+        - L
+        - P
+        type: string
+      state:
+        enum:
+        - menunggu
+        - belum_hadir
+        - batal
+        type: string
+      unit:
+        example: Poli Umum
+        type: string
+      visit_date:
+        example: "2026-11-12"
+        type: string
+      visit_time:
+        example: "08:20"
+        type: string
+    type: object
+  visits.SyncRequest:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/visits.SyncItem'
+        minItems: 1
+        type: array
+    required:
+    - items
+    type: object
+  visits.SyncResponse:
+    properties:
+      errors:
+        items:
+          $ref: '#/definitions/visits.SyncError'
+        type: array
+      received:
+        type: integer
+      saved:
+        type: integer
+    type: object
+  visits.UnitListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/visits.UnitResponse'
+        type: array
+      total:
+        type: integer
+    type: object
+  visits.UnitPatch:
+    properties:
+      active:
+        type: boolean
+      name:
+        maxLength: 80
+        type: string
+    type: object
+  visits.UnitRequest:
+    properties:
+      name:
+        example: Poli Penyakit Dalam
+        maxLength: 80
+        type: string
+    required:
+    - name
+    type: object
+  visits.UnitResponse:
+    properties:
+      active:
+        type: boolean
+      id:
+        type: string
+      name:
+        type: string
+    type: object
 info:
   contact: {}
   description: 'Backend MedVoice: auth, rumah sakit, sesi konsultasi, review SOAP,
@@ -1822,6 +2063,124 @@ paths:
       summary: Atur masa sesi login
       tags:
       - admin
+  /api/v1/admin/units:
+    get:
+      description: Unit aktif lebih dulu, lalu menurut nama.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.UnitListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar unit/poli rumah sakit
+      tags:
+      - visits
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Unit
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/visits.UnitRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.UnitResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: VISIT_UNIT_NAME_TAKEN
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Tambah unit/poli
+      tags:
+      - visits
+  /api/v1/admin/units/{id}:
+    put:
+      consumes:
+      - application/json
+      description: Ganti nama atau nonaktifkan. Unit nonaktif tidak bisa dipilih untuk
+        kunjungan baru; kunjungan lama tetap.
+      parameters:
+      - description: ID unit (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/visits.UnitPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.UnitResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah unit/poli
+      tags:
+      - visits
   /api/v1/admin/users:
     get:
       description: 'Admin RS: pengguna RS-nya sendiri. Superadmin lewat /platform/hospitals/{hid}/users:
@@ -2210,6 +2569,149 @@ paths:
       summary: Tolak permintaan reset kata sandi
       tags:
       - users
+  /api/v1/admin/visits:
+    get:
+      description: Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat
+        dokter (GET /queue) berasal dari data ini.
+      parameters:
+      - description: YYYY-MM-DD; bawaan hari ini (zona waktu RS)
+        in: query
+        name: date
+        type: string
+      - description: saring menurut unit
+        in: query
+        name: unit_id
+        type: string
+      - description: saring menurut dokter
+        in: query
+        name: doctor_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.EntryListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar kunjungan (antrean) per tanggal
+      tags:
+      - visits
+    post:
+      consumes:
+      - application/json
+      description: Menambah pasien ke antrean dokter pada sebuah unit. Nomor rawat
+        unik per RS dan menjadi kunci sesi konsultasi.
+      parameters:
+      - description: Kunjungan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/visits.EntryRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.EntryResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: VISIT_NO_RAWAT_TAKEN atau VISIT_UNIT_INACTIVE
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftarkan kunjungan pasien
+      tags:
+      - visits
+  /api/v1/admin/visits/{id}:
+    put:
+      consumes:
+      - application/json
+      description: Hanya field yang dikirim yang berubah (nomor rawat tidak bisa diubah).
+        Status `batal` mengeluarkan pasien dari antrean dokter.
+      parameters:
+      - description: ID kunjungan (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/visits.EntryPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.EntryResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah kunjungan
+      tags:
+      - visits
   /api/v1/auth/login:
     post:
       consumes:
@@ -3739,6 +4241,57 @@ paths:
       summary: Cari kode terminologi
       tags:
       - terminology
+  /api/v1/visits/sync:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Server RS (kunci API) mengirim kunjungan; tiap butir disimpan menurut `no_rawat` (baru atau diperbarui).
+        Unit dirujuk menurut nama dan dibuat bila belum ada; dokter menurut kode SIMRS-nya dan harus sudah menjadi
+        pengguna aktif RS. Butir yang salah tidak menggagalkan butir lain: dilaporkan di `errors` per indeks.
+        Maksimal 500 butir per panggilan.
+      parameters:
+      - description: Kunjungan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/visits.SyncRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.SyncResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Sinkronkan antrean dari SIMRS
+      tags:
+      - visits
   /healthz:
     get:
       produces:

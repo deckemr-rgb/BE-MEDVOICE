@@ -210,7 +210,7 @@ func (s *service) TestIntegration(ctx context.Context, by auditlog.Actor, doctor
 		return TestResponse{OK: true, Adapter: a.Name(), Detail: "no_test_available"}, nil
 	}
 	t := s.now()
-	_, err = ql.ListQueue(ctx, doctorSimrsID)
+	_, err = ql.ListQueue(simrs.WithClient(ctx, by.ClientID), doctorSimrsID)
 	ms := int(s.now().Sub(t).Milliseconds())
 	res := TestResponse{OK: err == nil, Adapter: a.Name(), LatencyMs: &ms, Detail: "ok"}
 	if err != nil {

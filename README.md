@@ -136,8 +136,20 @@ go test -count=1 -tags integration ./...
 ## 6. Adapter SIMRS
 
 `internal/pkg/simrs`: antarmuka `Adapter` (`VerifyPatientAccess`, `SubmitSOAP`) + opsional `QueueLister`, `PatientLookup`.
-Terpasang: `mock` (selalu menerima, antrean contoh). `SatuSehat` (FHIR) tersedia tetapi belum terdaftar karena butuh
-`RefsResolver` dari SIMRS (ID Patient/Encounter/Practitioner); daftarkan di `cmd/server/wiring.go` bila sudah ada.
+Terpasang: `internal` (fitur `visits`): antrean dan data pasien dibaca dari database (`visit.unit`, `visit.entry`), tanpa
+data bawaan di kode. Antrean diisi dua jalan:
+
+- Admin RS lewat `/admin/units` dan `/admin/visits` (daftar per tanggal, tambah, ubah, batalkan).
+- SIMRS lewat kunci API: `POST /visits/sync` `{items:[{no_rawat, unit, doctor_simrs_id, patient_name, patient_rm, sex,
+  birth_date, ...}]}` (disimpan menurut `no_rawat`; butir yang salah dilaporkan per indeks).
+
+Dokter melihat kunjungannya hari ini di `GET /queue`. Kunjungan terdaftar hanya bisa dibuka dokter yang ditugaskan;
+nomor rawat yang belum terdaftar tetap boleh (sesi manual). Karena tidak ada sistem luar, "kirim ke SIMRS" pada adapter
+ini hanya menandai SOAP final sebagai tersimpan. `cmd/seed` mengisi unit dan antrean contoh hari ini ke database.
+
+Adapter tiruan untuk unit test ada di `internal/pkg/simrs/simrstest` dan tidak didaftarkan di server. `SatuSehat` (FHIR)
+tersedia tetapi belum terdaftar karena butuh `RefsResolver` dari SIMRS (ID Patient/Encounter/Practitioner); daftarkan di
+`cmd/server/wiring.go` bila sudah ada. Adapter menerima RS yang dilayani lewat `simrs.ClientFrom(ctx)`.
 
 ## Troubleshooting
 

@@ -14,6 +14,7 @@ import (
 	"medvoice-server/internal/features/consult"
 	"medvoice-server/internal/features/tenant"
 	"medvoice-server/internal/features/users"
+	"medvoice-server/internal/features/visits"
 	"medvoice-server/internal/pkg/aiclient"
 	"medvoice-server/internal/pkg/apikey"
 	"medvoice-server/internal/pkg/auditlog"
@@ -32,6 +33,7 @@ type app struct {
 	users   users.Service
 	tenant  tenant.Service
 	consult consult.Service
+	visits  visits.Service
 	audit   audit.Service
 	origins *middleware.Origins
 	limiter *ratelimit.Limiter
@@ -46,6 +48,7 @@ type app struct {
 //	auth    ──(ClientDirectory)─▶ tenant     (RS, kunci API)
 //	consult ──(Users)───────────▶ users      (dokter dari kunci API)
 //	consult ──(Tokens)──────────▶ auth       (token widget)
+//	consult ──(simrs.Adapter)───▶ visits     (adapter "internal": antrean & pasien dari database)
 //	tenant  ──(AdminCreator)────▶ users      (admin pertama RS)
 //	tenant  ──(Transcripts)─────▶ consult    (retensi transkrip)   <- siklus tenant↔consult diputus dengan lazyTranscripts
 func buildApp(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aiclient.Client) (*app, error) {
@@ -59,7 +62,9 @@ func buildApp(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicli
 	}
 	limiter := ratelimit.New(time.Minute)
 	auditRepo := audit.NewRepository(pool)
-	adapters := simrs.NewRegistry(simrs.NewMock())
+	// Adapter bawaan "internal": antrean dan data pasien dari database (fitur visits). Adapter SIMRS lain ditambahkan di sini.
+	visitsRepo := visits.NewRepository(pool, auditRepo)
+	adapters := simrs.NewRegistry(visits.NewAdapter(visitsRepo, cfg.Location))
 
 	usersSvc := users.NewService(users.NewRepository(pool), auditRepo, limiter)
 	transcripts := &lazyTranscripts{}
@@ -87,7 +92,7 @@ func buildApp(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicli
 		Concurrency: cfg.Worker.Concurrency, PollInterval: cfg.Worker.PollInterval, AudioDir: cfg.Audio.Dir,
 	})
 
-	return &app{auth: authSvc, users: usersSvc, tenant: tenantSvc, consult: consultSvc, audit: audit.NewService(auditRepo),
+	return &app{auth: authSvc, users: usersSvc, tenant: tenantSvc, consult: consultSvc, visits: visits.NewService(visitsRepo, cfg.Location), audit: audit.NewService(auditRepo),
 		origins: origins, limiter: limiter, keys: keys, worker: worker}, nil
 }
 

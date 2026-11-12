@@ -31,6 +31,15 @@ func (f fakeAuth) Authenticate(_ context.Context, c Credentials) (Principal, err
 type fakeLimiter struct{ allow bool }
 
 func (f fakeLimiter) Allow(string, int) bool { return f.allow }
+
+// keyLimiter mencatat kunci yang dipakai dan menolak setelah max panggilan per kunci.
+type keyLimiter struct{ seen map[string]int }
+
+func (k *keyLimiter) Allow(key string, max int) bool {
+	k.seen[key]++
+	return k.seen[key] <= max
+}
+func (k *keyLimiter) RetryAfter(string) time.Duration { return time.Second }
 func (f fakeLimiter) RetryAfter(string) time.Duration {
 	return 30 * time.Second
 }
@@ -136,4 +145,23 @@ func TestRequirePasswordChanged(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Contains(t, rec.Body.String(), "AUTH_PASSWORD_CHANGE_REQUIRED")
+}
+
+func TestRateLimitPerUserForLoginsAndPerHospitalForAPIKeys(t *testing.T) {
+	rs := uuid.New()
+	budi := Principal{Kind: KindUser, ClientID: rs, UserID: uuid.New(), Role: RoleDoctor, RateLimit: 2}
+	sari := Principal{Kind: KindUser, ClientID: rs, UserID: uuid.New(), Role: RoleDoctor, RateLimit: 2}
+	key := Principal{Kind: KindAPIKey, ClientID: rs, RateLimit: 1}
+	lim := &keyLimiter{seen: map[string]int{}}
+	r := newApp(fakeAuth{byKey: map[string]Principal{"mvk_1": key}, byToken: map[string]Principal{"tok-budi": budi, "tok-sari": sari}}, lim)
+	hb, hs, hk := map[string]string{"Authorization": "Bearer tok-budi"}, map[string]string{"Authorization": "Bearer tok-sari"}, map[string]string{"X-API-Key": "mvk_1"}
+
+	assert.Equal(t, 200, do(r, "/api/any", hb))
+	assert.Equal(t, 200, do(r, "/api/any", hb))
+	assert.Equal(t, 429, do(r, "/api/any", hb), "Budi melewati batasnya sendiri")
+	assert.Equal(t, 200, do(r, "/api/any", hs), "rekan satu RS tidak ikut terkena")
+	assert.Equal(t, 200, do(r, "/api/any", hk), "kunci API punya hitungan sendiri per RS")
+	assert.Equal(t, 429, do(r, "/api/any", hk))
+	assert.Equal(t, 3, lim.seen["user:"+budi.UserID.String()])
+	assert.Equal(t, 2, lim.seen["client:"+rs.String()])
 }

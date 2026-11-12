@@ -11,6 +11,7 @@ import (
 	"medvoice-server/internal/features/consult"
 	"medvoice-server/internal/features/tenant"
 	"medvoice-server/internal/features/users"
+	"medvoice-server/internal/features/visits"
 	"medvoice-server/internal/pkg/middleware"
 	"medvoice-server/internal/pkg/testutil"
 )
@@ -24,6 +25,7 @@ func routerFor(p middleware.Principal) *gin.Engine {
 	users.RegisterRoutes(r.Group("/public"), v1, users.NewHandler(nil))
 	tenant.RegisterRoutes(v1, tenant.NewHandler(nil))
 	consult.RegisterRoutes(v1, consult.NewHandler(nil))
+	visits.RegisterRoutes(v1, visits.NewHandler(nil))
 	audit.RegisterRoutes(v1, audit.NewHandler(nil))
 	return r
 }
@@ -31,6 +33,7 @@ func routerFor(p middleware.Principal) *gin.Engine {
 func TestForbiddenMatrix(t *testing.T) {
 	doctor := testutil.UserPrincipal(middleware.RoleDoctor)
 	admin := testutil.UserPrincipal(middleware.RoleAdmin)
+	superadmin := testutil.UserPrincipal(middleware.RoleSuperadmin)
 	widget := testutil.UserPrincipal(middleware.RoleAdmin)
 	widget.SessionScope = doctor.UserID
 	apiKey := testutil.APIKeyPrincipal()
@@ -46,6 +49,10 @@ func TestForbiddenMatrix(t *testing.T) {
 		{"dokter ke pengaturan", doctor, http.MethodPut, "/api/v1/admin/settings/privacy"},
 		{"dokter ke audit RS", doctor, http.MethodGet, "/api/v1/admin/audit"},
 		{"dokter ke pengiriman", doctor, http.MethodGet, "/api/v1/admin/integration/submissions"},
+		{"dokter ke unit", doctor, http.MethodGet, "/api/v1/admin/units"},
+		{"dokter ke pendaftaran kunjungan", doctor, http.MethodPost, "/api/v1/admin/visits"},
+		{"superadmin ke kunjungan pasien", superadmin, http.MethodGet, "/api/v1/admin/visits"},
+		{"admin ke sinkronisasi (hanya kunci API)", admin, http.MethodPost, "/api/v1/visits/sync"},
 		{"admin ke platform", admin, http.MethodGet, "/api/v1/platform/hospitals"},
 		{"admin ke sistem", admin, http.MethodGet, "/api/v1/platform/system"},
 		{"admin ke pengguna RS lain", admin, http.MethodGet, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/users"},

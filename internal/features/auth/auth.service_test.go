@@ -148,7 +148,7 @@ func setup(t *testing.T, allow bool) *fixture {
 	f := &fixture{users: &fakeUsers{accounts: []identity.Account{doctor}}, clients: &fakeClients{clients: map[uuid.UUID]identity.Client{client.ID: client}, keys: map[string]uuid.UUID{h: client.ID}},
 		audit: &recorder{}, tokens: tokens, keys: keys, doctor: doctor, client: client, rawKey: raw}
 	svc, err := NewService(Deps{Users: f.users, Clients: f.clients, Tokens: tokens, Keys: keys, Audit: f.audit, Limiter: limiter{allow},
-		Config: config.Auth{AccessTokenTTL: 8 * time.Hour, WidgetTokenTTL: time.Hour, LoginRatePerMin: 10,
+		Config: config.Auth{AccessTokenTTL: 8 * time.Hour, WidgetTokenTTL: time.Hour, LoginRatePerMin: 10, UserRatePerMin: 300,
 			LoginMaxFailures: 3, LoginLockDuration: 15 * time.Minute}})
 	require.NoError(t, err)
 	f.svc = svc
@@ -216,6 +216,7 @@ func TestAuthenticateAPIKey(t *testing.T) {
 	assert.True(t, p.IsAPIKey())
 	assert.Equal(t, f.client.ID, p.ClientID)
 	assert.Equal(t, "mock", p.Adapter)
+	assert.Equal(t, 60, p.RateLimit, "kunci API: batas RS")
 	assert.Equal(t, uuid.Nil, p.UserID)
 	assert.Equal(t, 1, f.clients.touched)
 
@@ -232,6 +233,7 @@ func TestAuthenticateTokenAndWidgetScope(t *testing.T) {
 	assert.True(t, p.IsUser())
 	assert.False(t, p.IsScoped())
 	assert.Equal(t, "dokter", p.Role)
+	assert.Equal(t, 300, p.RateLimit, "pengguna login: batas per orang, bukan batas RS")
 	assert.Equal(t, "D-1", p.SimrsUserID)
 	assert.Equal(t, []string{"http://rs.example"}, p.AllowedOrigins)
 
@@ -388,4 +390,14 @@ func TestMustChangePasswordFlag(t *testing.T) {
 	p, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: widget})
 	require.NoError(t, err)
 	assert.False(t, p.MustChangePassword, "token widget tidak diwajibkan ganti kata sandi")
+}
+
+func TestSuperadminIsNotRateLimited(t *testing.T) {
+	f := setup(t, true)
+	f.users.accounts[0].Role = middleware.RoleSuperadmin
+	res, err := f.svc.Login(context.Background(), LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
+	require.NoError(t, err)
+	p, err := f.svc.Authenticate(context.Background(), middleware.Credentials{BearerToken: res.AccessToken})
+	require.NoError(t, err)
+	assert.Zero(t, p.RateLimit, "0 = middleware tidak menerapkan batas")
 }

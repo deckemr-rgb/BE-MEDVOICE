@@ -20,6 +20,8 @@
 //	@tag.description			Profil dan manajemen pengguna (admin RS, superadmin)
 //	@tag.name					sessions
 //	@tag.description			Sesi konsultasi: consent, audio, pipeline, review, SOAP, kode, kirim ke SIMRS
+//	@tag.name					visits
+//	@tag.description			Unit/poli dan antrean kunjungan pasien (admin RS; sinkronisasi dari SIMRS lewat kunci API)
 //	@tag.name					terminology
 //	@tag.description			Pencarian kode (diteruskan ke ai-backend)
 //	@tag.name					admin

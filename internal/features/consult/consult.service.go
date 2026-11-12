@@ -125,7 +125,7 @@ func (s *service) Create(ctx context.Context, p middleware.Principal, req Create
 	if err != nil {
 		return CreatedSessionResponse{}, err
 	}
-	ok, err := adapter.VerifyPatientAccess(ctx, simrsID, req.NoRawat)
+	ok, err := adapter.VerifyPatientAccess(simrs.WithClient(ctx, p.ClientID), simrsID, req.NoRawat)
 	if err != nil {
 		return CreatedSessionResponse{}, ErrPatientAccessDenied
 	}
@@ -157,7 +157,7 @@ func (s *service) sessionResponse(ctx context.Context, p middleware.Principal, s
 	}
 	var patient *simrs.Patient
 	if a, ok := s.Adapters.Get(p.Adapter); ok {
-		patient = simrs.PatientOf(ctx, a, sess.NoRawat)
+		patient = simrs.PatientOf(simrs.WithClient(ctx, p.ClientID), a, sess.NoRawat)
 	}
 	return SessionResponse{ID: sess.ID, Status: sess.Status, NoRawat: sess.NoRawat, Jobs: toJobResponses(jobs), Patient: patient,
 		StartedAt: sess.StartedAt, FinishedAt: sess.FinishedAt}, nil
@@ -572,7 +572,7 @@ func (s *service) doSubmit(ctx context.Context, p middleware.Principal, sess Ses
 	if err != nil {
 		return simrs.SubmitResult{}, uuid.Nil, err
 	}
-	res, err := adapter.SubmitSOAP(ctx, simrs.SubmitRequest{NoRawat: sess.NoRawat, DoctorSimrsID: doctorID, SOAP: payload, IdempotencyKey: note.ID.String()})
+	res, err := adapter.SubmitSOAP(simrs.WithClient(ctx, p.ClientID), simrs.SubmitRequest{NoRawat: sess.NoRawat, DoctorSimrsID: doctorID, SOAP: payload, IdempotencyKey: note.ID.String()})
 	if err != nil {
 		res = simrs.SubmitResult{ErrorCode: errKind(err)} // hanya jenis galat, tanpa isi
 	}
@@ -749,7 +749,7 @@ func (s *service) Queue(ctx context.Context, p middleware.Principal) (QueueRespo
 	var q *simrs.Queue
 	if a, ok := s.Adapters.Get(p.Adapter); ok {
 		if ql, ok := a.(simrs.QueueLister); ok {
-			if res, err := ql.ListQueue(ctx, p.SimrsUserID); err == nil { // SIMRS gangguan: UI jatuh ke "sesi manual"
+			if res, err := ql.ListQueue(simrs.WithClient(ctx, p.ClientID), p.SimrsUserID); err == nil { // SIMRS gangguan: UI jatuh ke "sesi manual"
 				q = &res
 			}
 		}
@@ -811,7 +811,7 @@ func (s *service) ListSessions(ctx context.Context, p middleware.Principal, q, s
 	for _, r := range rows {
 		var pat *simrs.Patient
 		if adapter != nil {
-			pat = simrs.PatientOf(ctx, adapter, r.NoRawat)
+			pat = simrs.PatientOf(simrs.WithClient(ctx, p.ClientID), adapter, r.NoRawat)
 		}
 		if needle != "" && !strings.Contains(strings.ToLower(r.NoRawat), needle) && (pat == nil || !strings.Contains(strings.ToLower(pat.Name+" "+pat.RM), needle)) {
 			continue

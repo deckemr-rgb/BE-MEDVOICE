@@ -39,6 +39,8 @@ type Auth struct {
 	// APIKeyPepper: rahasia HMAC untuk hash kunci API dan turunan rahasia webhook per RS.
 	APIKeyPepper    string
 	LoginRatePerMin int
+	// UserRatePerMin: batas request per menit per pengguna login (UI). Batas per RS di database berlaku untuk kunci API.
+	UserRatePerMin int
 	// LoginMaxFailures: gagal login berturut-turut per akun sebelum dikunci selama LoginLockDuration. 0 = tanpa kunci.
 	LoginMaxFailures  int
 	LoginLockDuration time.Duration
@@ -88,6 +90,7 @@ func Load() (Config, error) {
 			WidgetTokenTTL:  getduration("WIDGET_TOKEN_TTL", time.Hour),
 			APIKeyPepper:    os.Getenv("API_KEY_PEPPER"),
 			LoginRatePerMin: getint("LOGIN_RATE_PER_MIN", 10),
+			UserRatePerMin:  getint("USER_RATE_PER_MIN", 300),
 
 			LoginMaxFailures:  getint("LOGIN_MAX_FAILURES", 5),
 			LoginLockDuration: getduration("LOGIN_LOCK_DURATION", 15*time.Minute),
@@ -144,6 +147,9 @@ func Load() (Config, error) {
 	}
 	if cfg.Auth.LoginMaxFailures < 0 || (cfg.Auth.LoginMaxFailures > 0 && cfg.Auth.LoginLockDuration <= 0) {
 		return Config{}, fmt.Errorf("config: LOGIN_MAX_FAILURES tidak boleh negatif dan LOGIN_LOCK_DURATION harus positif")
+	}
+	if cfg.Auth.UserRatePerMin < 1 {
+		return Config{}, fmt.Errorf("config: USER_RATE_PER_MIN minimal 1")
 	}
 	if cfg.Worker.Concurrency < 1 {
 		return Config{}, fmt.Errorf("config: WORKER_CONCURRENCY minimal 1")

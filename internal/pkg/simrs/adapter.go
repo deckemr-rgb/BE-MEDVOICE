@@ -6,6 +6,8 @@ import (
 	"context"
 	"sort"
 	"sync"
+
+	"github.com/google/uuid"
 )
 
 // SOAPPayload adalah SOAP final (sudah disetujui dokter) yang dikirim ke SIMRS: kalimat per bagian dan kode final.
@@ -132,4 +134,20 @@ func PatientOf(ctx context.Context, a Adapter, noRawat string) *Patient {
 		return nil
 	}
 	return p
+}
+
+// Konteks RS: satu adapter melayani banyak RS, jadi pemanggil menaruh RS yang sedang dilayani di context sebelum
+// memanggil adapter. Adapter yang datanya per RS (antrean dari database, konfigurasi SIMRS per RS) membacanya dari sini.
+
+type clientKey struct{}
+
+// WithClient menandai RS (tenant.client.id) yang sedang dilayani pada context.
+func WithClient(ctx context.Context, clientID uuid.UUID) context.Context {
+	return context.WithValue(ctx, clientKey{}, clientID)
+}
+
+// ClientFrom mengembalikan RS yang ditaruh WithClient; false bila tidak ada.
+func ClientFrom(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(clientKey{}).(uuid.UUID)
+	return id, ok && id != uuid.Nil
 }

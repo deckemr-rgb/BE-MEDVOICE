@@ -15,7 +15,7 @@ import (
 // Kelompok aksi untuk filter halaman admin.
 var Groups = map[string][]string{
 	"login":  {"auth.%"},
-	"klinis": {"session.%", "soap.%", "review.%", "audio.%", "code.%", "transcript.%"},
+	"klinis": {"session.%", "soap.%", "review.%", "audio.%", "code.%", "transcript.%", "visit.%"},
 	"simrs":  {"simrs.%", "webhook.%"},
 	"admin":  {"admin.%", "platform.%", "user.%"},
 }

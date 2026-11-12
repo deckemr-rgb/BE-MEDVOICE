@@ -179,6 +179,10 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 		return middleware.Principal{}, ErrUnauthenticated
 	}
 	p := principalFor(client, middleware.KindUser, acc, claims.SessionID, cred.IP)
+	p.RateLimit = s.Config.UserRatePerMin // batas RS (client.RateLimit) hanya untuk kunci API
+	if acc.Role == middleware.RoleSuperadmin {
+		p.RateLimit = 0 // pengelola platform tidak dibatasi (0 = tanpa batas); login tetap dibatasi LOGIN_RATE_PER_MIN
+	}
 	p.TokenID, p.TokenExpiresAt = claims.ID, claims.ExpiresAt
 	p.MustChangePassword = acc.MustChangePassword && !widget
 	return p, nil

@@ -73,7 +73,7 @@ type KeyCreatedResponse struct {
 }
 
 type AdapterRequest struct {
-	Adapter string `json:"adapter" binding:"required,max=40" example:"mock"`
+	Adapter string `json:"adapter" binding:"required,max=40" example:"internal"`
 }
 
 type OriginsRequest struct {

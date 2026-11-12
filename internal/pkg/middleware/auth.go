@@ -36,7 +36,9 @@ type Principal struct {
 	Adapter        string
 	AllowedOrigins []string
 	MonthlyQuota   *int
-	RateLimit      int
+	// RateLimit: request per menit. Kunci API: batas RS (tenant.client.rate_limit_per_min), dihitung per RS.
+	// Pengguna login: batas per orang (USER_RATE_PER_MIN), dihitung per pengguna supaya satu orang tidak menghabiskan jatah rekannya.
+	RateLimit int
 	// UserID uuid.Nil untuk kunci API.
 	UserID      uuid.UUID
 	Username    string
@@ -59,6 +61,14 @@ func (p Principal) HasRole(roles ...string) bool {
 	return p.IsUser() && slices.Contains(roles, p.Role)
 }
 
+// RateLimitKey: integrasi (kunci API) dihitung per RS, pengguna login dihitung per orang.
+func (p Principal) RateLimitKey() string {
+	if p.IsUser() {
+		return "user:" + p.UserID.String()
+	}
+	return "client:" + p.ClientID.String()
+}
+
 // ActorID: pengguna bila login, selain itu RS pemilik kunci API (untuk audit).
 func (p Principal) ActorID() string {
 	if p.IsUser() {
@@ -79,14 +89,15 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, cred Credentials) (Principal, error)
 }
 
-// RateLimiter membatasi request per RS per menit (batas per RS ada di Principal.RateLimit).
+// RateLimiter membatasi request per menit menurut kunci (lihat Principal.RateLimitKey); batasnya ada di Principal.RateLimit.
 type RateLimiter interface {
 	Allow(key string, max int) bool
 	RetryAfter(key string) time.Duration
 }
 
 // Authenticate mewajibkan X-API-Key atau Authorization: Bearer. Setelah identitas diketahui, origin diperiksa terhadap
-// daftar RS pemanggil (same-origin dan origin statis selalu boleh) dan batas request per RS diterapkan.
+// daftar RS pemanggil (same-origin dan origin statis selalu boleh) dan batas request diterapkan (per RS untuk kunci
+// API, per orang untuk pengguna login).
 func Authenticate(a Authenticator, origins *Origins, limiter RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cred := Credentials{APIKey: strings.TrimSpace(c.GetHeader("X-API-Key")), IP: c.ClientIP()}
@@ -106,8 +117,8 @@ func Authenticate(a Authenticator, origins *Origins, limiter RateLimiter) gin.Ha
 			abort(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "origin tidak terdaftar untuk rumah sakit ini")
 			return
 		}
-		if limiter != nil && p.RateLimit > 0 && !limiter.Allow("client:"+p.ClientID.String(), p.RateLimit) {
-			c.Header("Retry-After", strconv.Itoa(int(limiter.RetryAfter("client:"+p.ClientID.String()).Seconds())+1))
+		if limiter != nil && p.RateLimit > 0 && !limiter.Allow(p.RateLimitKey(), p.RateLimit) {
+			c.Header("Retry-After", strconv.Itoa(int(limiter.RetryAfter(p.RateLimitKey()).Seconds())+1))
 			abort(c, http.StatusTooManyRequests, "RATE_LIMITED", "terlalu banyak permintaan, coba lagi sebentar")
 			return
 		}

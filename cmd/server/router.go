@@ -17,6 +17,7 @@ import (
 	"medvoice-server/internal/features/health"
 	"medvoice-server/internal/features/tenant"
 	"medvoice-server/internal/features/users"
+	"medvoice-server/internal/features/visits"
 	"medvoice-server/internal/pkg/aiclient"
 	"medvoice-server/internal/pkg/config"
 	"medvoice-server/internal/pkg/middleware"
@@ -62,6 +63,7 @@ func newRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicl
 	users.RegisterRoutes(v1, authed, users.NewHandler(a.users))
 	tenant.RegisterRoutes(authed, tenant.NewHandler(a.tenant))
 	consult.RegisterRoutes(authed, consult.NewHandler(a.consult))
+	visits.RegisterRoutes(authed, visits.NewHandler(a.visits))
 	consult.RegisterLiveRoutes(v1, consult.NewLiveHandler(a.consult, ai, a.auth, a.origins, a.limiter))
 	audit.RegisterRoutes(authed, audit.NewHandler(a.audit))
 

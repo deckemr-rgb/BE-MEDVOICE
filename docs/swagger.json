@@ -853,6 +853,221 @@
                 }
             }
         },
+        "/api/v1/admin/units": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Unit aktif lebih dulu, lalu menurut nama.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Daftar unit/poli rumah sakit",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.UnitListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Tambah unit/poli",
+                "parameters": [
+                    {
+                        "description": "Unit",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/visits.UnitRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.UnitResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "VISIT_UNIT_NAME_TAKEN",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/units/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ganti nama atau nonaktifkan. Unit nonaktif tidak bisa dipilih untuk kunjungan baru; kunjungan lama tetap.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Ubah unit/poli",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID unit (UUID)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Perubahan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/visits.UnitPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.UnitResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/users": {
             "get": {
                 "security": [
@@ -1516,6 +1731,260 @@
                                             "additionalProperties": {
                                                 "type": "boolean"
                                             }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/visits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Semua kunjungan RS pada satu tanggal, urut jam. Antrean yang dilihat dokter (GET /queue) berasal dari data ini.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Daftar kunjungan (antrean) per tanggal",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "YYYY-MM-DD; bawaan hari ini (zona waktu RS)",
+                        "name": "date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "saring menurut unit",
+                        "name": "unit_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "saring menurut dokter",
+                        "name": "doctor_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.EntryListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Menambah pasien ke antrean dokter pada sebuah unit. Nomor rawat unik per RS dan menjadi kunci sesi konsultasi.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Daftarkan kunjungan pasien",
+                "parameters": [
+                    {
+                        "description": "Kunjungan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/visits.EntryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.EntryResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "VISIT_NO_RAWAT_TAKEN atau VISIT_UNIT_INACTIVE",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/visits/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Hanya field yang dikirim yang berubah (nomor rawat tidak bisa diubah). Status `batal` mengeluarkan pasien dari antrean dokter.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Ubah kunjungan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID kunjungan (UUID)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Perubahan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/visits.EntryPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.EntryResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
                                         }
                                     }
                                 }
@@ -4239,6 +4708,93 @@
                 }
             }
         },
+        "/api/v1/visits/sync": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Server RS (kunci API) mengirim kunjungan; tiap butir disimpan menurut `no_rawat` (baru atau diperbarui).\nUnit dirujuk menurut nama dan dibuat bila belum ada; dokter menurut kode SIMRS-nya dan harus sudah menjadi\npengguna aktif RS. Butir yang salah tidak menggagalkan butir lain: dilaporkan di `errors` per indeks.\nMaksimal 500 butir per panggilan.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Sinkronkan antrean dari SIMRS",
+                "parameters": [
+                    {
+                        "description": "Kunjungan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/visits.SyncRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.SyncResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/healthz": {
             "get": {
                 "produces": [
@@ -5369,7 +5925,7 @@
                 "adapter": {
                     "type": "string",
                     "maxLength": 40,
-                    "example": "mock"
+                    "example": "internal"
                 }
             }
         },
@@ -6232,6 +6788,350 @@
                     "type": "string"
                 },
                 "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "visits.EntryListResponse": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/visits.EntryResponse"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "visits.EntryPatch": {
+            "type": "object",
+            "properties": {
+                "birth_date": {
+                    "type": "string",
+                    "maxLength": 10
+                },
+                "complaint": {
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "doctor_id": {
+                    "type": "string"
+                },
+                "patient_name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "patient_rm": {
+                    "type": "string",
+                    "maxLength": 40
+                },
+                "sex": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "unit_id": {
+                    "type": "string"
+                },
+                "visit_date": {
+                    "type": "string",
+                    "maxLength": 10
+                },
+                "visit_time": {
+                    "type": "string",
+                    "maxLength": 5
+                }
+            }
+        },
+        "visits.EntryRequest": {
+            "type": "object",
+            "required": [
+                "birth_date",
+                "doctor_id",
+                "no_rawat",
+                "patient_name",
+                "patient_rm",
+                "sex",
+                "unit_id"
+            ],
+            "properties": {
+                "birth_date": {
+                    "type": "string",
+                    "maxLength": 10,
+                    "example": "1974-03-02"
+                },
+                "complaint": {
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "doctor_id": {
+                    "type": "string"
+                },
+                "no_rawat": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "example": "2026/11/12/0001"
+                },
+                "patient_name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "patient_rm": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "example": "00-12-45-88"
+                },
+                "sex": {
+                    "type": "string",
+                    "enum": [
+                        "L",
+                        "P"
+                    ]
+                },
+                "state": {
+                    "description": "State kosong = menunggu.",
+                    "type": "string",
+                    "enum": [
+                        "menunggu",
+                        "belum_hadir",
+                        "batal"
+                    ]
+                },
+                "unit_id": {
+                    "type": "string"
+                },
+                "visit_date": {
+                    "description": "VisitDate kosong = hari ini (zona waktu RS).",
+                    "type": "string",
+                    "maxLength": 10,
+                    "example": "2026-11-12"
+                },
+                "visit_time": {
+                    "type": "string",
+                    "maxLength": 5,
+                    "example": "08:20"
+                }
+            }
+        },
+        "visits.EntryResponse": {
+            "type": "object",
+            "properties": {
+                "age": {
+                    "description": "Age: umur dalam tahun pada tanggal kunjungan.",
+                    "type": "integer"
+                },
+                "birth_date": {
+                    "type": "string"
+                },
+                "complaint": {
+                    "type": "string"
+                },
+                "doctor": {
+                    "type": "string"
+                },
+                "doctor_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "no_rawat": {
+                    "type": "string"
+                },
+                "patient_name": {
+                    "type": "string"
+                },
+                "patient_rm": {
+                    "type": "string"
+                },
+                "sex": {
+                    "type": "string",
+                    "enum": [
+                        "L",
+                        "P"
+                    ]
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "menunggu",
+                        "belum_hadir",
+                        "batal"
+                    ]
+                },
+                "unit": {
+                    "type": "string"
+                },
+                "unit_id": {
+                    "type": "string"
+                },
+                "visit_date": {
+                    "type": "string"
+                },
+                "visit_time": {
+                    "type": "string"
+                }
+            }
+        },
+        "visits.SyncError": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": "VISIT_DOCTOR_INVALID"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "no_rawat": {
+                    "type": "string"
+                }
+            }
+        },
+        "visits.SyncItem": {
+            "type": "object",
+            "properties": {
+                "birth_date": {
+                    "type": "string",
+                    "example": "1974-03-02"
+                },
+                "complaint": {
+                    "type": "string"
+                },
+                "doctor_simrs_id": {
+                    "type": "string",
+                    "example": "D-0001"
+                },
+                "no_rawat": {
+                    "type": "string",
+                    "example": "2026/11/12/0001"
+                },
+                "patient_name": {
+                    "type": "string"
+                },
+                "patient_rm": {
+                    "type": "string"
+                },
+                "sex": {
+                    "type": "string",
+                    "enum": [
+                        "L",
+                        "P"
+                    ]
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "menunggu",
+                        "belum_hadir",
+                        "batal"
+                    ]
+                },
+                "unit": {
+                    "type": "string",
+                    "example": "Poli Umum"
+                },
+                "visit_date": {
+                    "type": "string",
+                    "example": "2026-11-12"
+                },
+                "visit_time": {
+                    "type": "string",
+                    "example": "08:20"
+                }
+            }
+        },
+        "visits.SyncRequest": {
+            "type": "object",
+            "required": [
+                "items"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/visits.SyncItem"
+                    }
+                }
+            }
+        },
+        "visits.SyncResponse": {
+            "type": "object",
+            "properties": {
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/visits.SyncError"
+                    }
+                },
+                "received": {
+                    "type": "integer"
+                },
+                "saved": {
+                    "type": "integer"
+                }
+            }
+        },
+        "visits.UnitListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/visits.UnitResponse"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "visits.UnitPatch": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 80
+                }
+            }
+        },
+        "visits.UnitRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "example": "Poli Penyakit Dalam"
+                }
+            }
+        },
+        "visits.UnitResponse": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }

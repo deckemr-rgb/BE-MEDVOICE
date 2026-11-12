@@ -78,7 +78,7 @@ func run(args []string) error {
 	case "create-client":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		var origins multiFlag
-		adapter := fs.String("adapter", "mock", "adapter SIMRS")
+		adapter := fs.String("adapter", "internal", "adapter SIMRS")
 		rate := fs.Int("rate", 60, "batas request per menit")
 		quota := fs.Int("quota", 0, "kuota sesi per bulan (0 = tanpa kuota)")
 		fs.Var(&origins, "origin", "origin yang diizinkan (boleh diulang)")

@@ -168,7 +168,7 @@ func resetDB(t *testing.T, url string) {
 	pool, err := database.NewPool(context.Background(), url)
 	require.NoError(t, err)
 	defer pool.Close()
-	for _, s := range []string{"audit", "consult", "account", "tenant"} {
+	for _, s := range []string{"visit", "audit", "consult", "account", "tenant"} {
 		_, err := pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+s+" CASCADE")
 		require.NoError(t, err)
 	}
@@ -324,7 +324,105 @@ func TestEndToEnd(t *testing.T) {
 	c.ok("GET", "/api/v1/admin/integration", nil, adm, 200, &integ)
 	require.Len(t, integ.Keys, 1)
 	assert.Equal(t, key.Prefix, integ.Keys[0].Prefix)
-	assert.Equal(t, "mock", integ.Adapter)
+	assert.Equal(t, "internal", integ.Adapter, "adapter bawaan: antrean dari database")
+
+	// --- unit dan antrean kunjungan: diisi admin RS dan SIMRS (kunci API), tidak ada data bawaan di kode ---
+	var unit struct {
+		ID     uuid.UUID `json:"id"`
+		Active bool      `json:"active"`
+	}
+	c.ok("POST", "/api/v1/admin/units", map[string]any{"name": "Poli Umum"}, adm, 201, &unit)
+	code, e = c.do("POST", "/api/v1/admin/units", map[string]any{"name": "poli umum"}, adm)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "VISIT_UNIT_NAME_TAKEN", e.Error.Code)
+	var docLain struct {
+		ID uuid.UUID `json:"id"`
+	}
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Lain", "email": "lain@rs-uji.example", "simrs_user_id": "D-9"}, adm, 201, &docLain)
+	visit := func(noRawat string, doctor uuid.UUID, name string) map[string]any {
+		return map[string]any{"no_rawat": noRawat, "unit_id": unit.ID, "doctor_id": doctor, "visit_time": "08:00", "patient_name": name,
+			"patient_rm": "00-" + noRawat[len(noRawat)-4:], "sex": "L", "birth_date": "1974-03-02", "complaint": "kontrol"}
+	}
+	var v1 struct {
+		ID        uuid.UUID `json:"id"`
+		Unit      string    `json:"unit"`
+		Doctor    string    `json:"doctor"`
+		Age       int       `json:"age"`
+		State     string    `json:"state"`
+		VisitDate string    `json:"visit_date"`
+	}
+	c.ok("POST", "/api/v1/admin/visits", visit("2026/10/23/0001", doc.ID, "Pasien Satu"), adm, 201, &v1)
+	assert.Equal(t, "Poli Umum", v1.Unit)
+	assert.Equal(t, "dr. Budi", v1.Doctor)
+	assert.Equal(t, "menunggu", v1.State)
+	assert.Greater(t, v1.Age, 50)
+	c.ok("POST", "/api/v1/admin/visits", visit("2026/10/23/0002", doc.ID, "Pasien Dua"), adm, 201, nil)
+	c.ok("POST", "/api/v1/admin/visits", visit("2026/10/23/0009", docLain.ID, "Pasien Dokter Lain"), adm, 201, nil)
+	var vBatal struct {
+		ID uuid.UUID `json:"id"`
+	}
+	c.ok("POST", "/api/v1/admin/visits", visit("2026/10/23/0008", doc.ID, "Pasien Batal"), adm, 201, &vBatal)
+	c.ok("PUT", "/api/v1/admin/visits/"+vBatal.ID.String(), map[string]any{"state": "batal"}, adm, 200, nil)
+	code, e = c.do("POST", "/api/v1/admin/visits", visit("2026/10/23/0001", doc.ID, "Ganda"), adm)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "VISIT_NO_RAWAT_TAKEN", e.Error.Code)
+	badVisit := visit("2026/10/23/0007", doc.ID, "Salah")
+	badVisit["birth_date"] = "2999-01-01"
+	code, e = c.do("POST", "/api/v1/admin/visits", badVisit, adm)
+	assert.Equal(t, 400, code)
+	assert.Equal(t, "VISIT_BIRTH_DATE_INVALID", e.Error.Code)
+	badVisit = visit("2026/10/23/0007", uuid.New(), "Dokter RS lain")
+	code, e = c.do("POST", "/api/v1/admin/visits", badVisit, adm)
+	assert.Equal(t, 400, code)
+	assert.Equal(t, "VISIT_DOCTOR_INVALID", e.Error.Code)
+	code, _ = c.do("GET", "/api/v1/admin/visits", nil, sa)
+	assert.Equal(t, 403, code, "superadmin tidak punya akses data pasien")
+	// SIMRS mengirim antrean lewat kunci API: butir baru, pembaruan butir lama, dan butir salah dilaporkan per indeks.
+	var synced struct {
+		Received int `json:"received"`
+		Saved    int `json:"saved"`
+		Errors   []struct {
+			Index int    `json:"index"`
+			Code  string `json:"code"`
+		} `json:"errors"`
+	}
+	syncItem := func(noRawat, unitName, doctor, name string) map[string]any {
+		return map[string]any{"no_rawat": noRawat, "unit": unitName, "doctor_simrs_id": doctor, "visit_time": "09:30", "patient_name": name,
+			"patient_rm": "00-77-01", "sex": "P", "birth_date": "1990-12-31"}
+	}
+	c.ok("POST", "/api/v1/visits/sync", map[string]any{"items": []any{
+		syncItem("2026/10/23/0003", "Poli Anak", "D-1", "Pasien Tiga"),
+		syncItem("2026/10/23/0002", "poli umum", "D-1", "Pasien Dua (diperbarui SIMRS)"),
+		syncItem("2026/10/23/0006", "Poli Anak", "D-TIDAK-ADA", "Dokter tak dikenal"),
+		syncItem("", "Poli Anak", "D-1", "Tanpa nomor rawat"),
+	}}, apiKey, 200, &synced)
+	assert.Equal(t, 4, synced.Received)
+	assert.Equal(t, 2, synced.Saved)
+	require.Len(t, synced.Errors, 2)
+	assert.Equal(t, 2, synced.Errors[0].Index)
+	assert.Equal(t, "VISIT_DOCTOR_INVALID", synced.Errors[0].Code)
+	assert.Equal(t, "VISIT_NO_RAWAT_INVALID", synced.Errors[1].Code)
+	code, _ = c.do("POST", "/api/v1/visits/sync", map[string]any{"items": []any{syncItem("x", "y", "D-1", "z")}}, adm)
+	assert.Equal(t, 403, code, "sinkronisasi hanya untuk kunci API")
+	var units struct {
+		Total int `json:"total"`
+	}
+	c.ok("GET", "/api/v1/admin/units", nil, adm, 200, &units)
+	assert.Equal(t, 2, units.Total, "unit baru dari sinkronisasi dibuat; 'poli umum' memakai unit yang sudah ada")
+	var visits struct {
+		Total int `json:"total"`
+		Items []struct {
+			NoRawat     string `json:"no_rawat"`
+			PatientName string `json:"patient_name"`
+			State       string `json:"state"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/admin/visits", nil, adm, 200, &visits)
+	assert.Equal(t, 5, visits.Total)
+	c.ok("GET", "/api/v1/admin/visits?doctor_id="+docLain.ID.String(), nil, adm, 200, &visits)
+	assert.Equal(t, 1, visits.Total)
+	c.ok("GET", "/api/v1/admin/visits?date=2020-01-01", nil, adm, 200, &visits)
+	assert.Zero(t, visits.Total, "tanggal lain: kosong")
 
 	// --- dokter: sesi, audio, selesai, pipeline ---
 	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "budi@rs-uji.example", "password": doc.TemporaryPassword}, nil, 200, &tok)
@@ -344,6 +442,31 @@ func TestEndToEnd(t *testing.T) {
 	assert.Equal(t, "dokter", me.Role)
 	code, _ = c.do("GET", "/api/v1/admin/users", nil, dr)
 	assert.Equal(t, 403, code, "dokter bukan admin")
+	var q0 struct {
+		Supported bool   `json:"supported"`
+		Unit      string `json:"unit"`
+		Items     []struct {
+			NoRawat string `json:"no_rawat"`
+			Name    string `json:"name"`
+			Time    string `json:"time"`
+			Age     int    `json:"age"`
+			State   string `json:"state"`
+		} `json:"items"`
+	}
+	c.ok("GET", "/api/v1/queue", nil, dr, 200, &q0)
+	assert.True(t, q0.Supported)
+	require.Len(t, q0.Items, 3, "hanya kunjungan dokter ini hari ini, tanpa yang batal dan tanpa pasien dokter lain")
+	assert.Equal(t, "2026/10/23/0001", q0.Items[0].NoRawat)
+	assert.Equal(t, "Pasien Satu", q0.Items[0].Name)
+	assert.Equal(t, "08:00", q0.Items[0].Time)
+	assert.Equal(t, "Pasien Dua (diperbarui SIMRS)", q0.Items[1].Name, "sinkronisasi memperbarui kunjungan yang sudah ada")
+	assert.Contains(t, q0.Unit, "Poli Umum")
+	assert.Contains(t, q0.Unit, "Poli Anak")
+	for _, noRawat := range []string{"2026/10/23/0009", "2026/10/23/0008"} { // pasien dokter lain; kunjungan dibatalkan
+		code, e = c.do("POST", "/api/v1/sessions", map[string]any{"no_rawat": noRawat, "consent": map[string]any{"given": true, "recorded_by": "perawat"}}, dr)
+		assert.Equal(t, 403, code, noRawat)
+		assert.Equal(t, "SESSION_PATIENT_ACCESS_DENIED", e.Error.Code)
+	}
 
 	var sess struct {
 		ID     uuid.UUID `json:"id"`
@@ -540,11 +663,12 @@ func TestEndToEnd(t *testing.T) {
 	}
 	c.ok("GET", "/api/v1/queue", nil, dr, 200, &queue)
 	assert.True(t, queue.Supported)
+	states := map[string]string{}
 	for _, it := range queue.Items {
-		if it.NoRawat == "2026/10/23/0002" {
-			assert.Equal(t, "selesai", it.State)
-		}
+		states[it.NoRawat] = it.State
 	}
+	assert.Equal(t, "selesai", states["2026/10/23/0002"], "status antrean mengikuti sesi MedVoice")
+	assert.Equal(t, "menunggu", states["2026/10/23/0003"])
 	var sessAudit []struct {
 		Action string `json:"action"`
 	}
