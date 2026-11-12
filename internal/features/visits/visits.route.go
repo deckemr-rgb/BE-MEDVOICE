@@ -7,12 +7,13 @@ import (
 )
 
 // RegisterRoutes mendaftarkan endpoint unit dan antrean. authed harus sudah memakai middleware.Authenticate.
-// Pengelolaan lewat UI hanya untuk admin RS (superadmin tidak punya akses data pasien); sinkronisasi hanya kunci API.
+// Pengelolaan butuh izin visit:manage (superadmin tidak memegangnya: tanpa akses data pasien); sinkronisasi hanya kunci API.
 func RegisterRoutes(authed *gin.RouterGroup, h *Handler) {
-	admin := authed.Group("/admin", middleware.RequireRole(middleware.RoleAdmin))
+	admin := authed.Group("/admin", middleware.RequirePermission(middleware.PermVisitManage))
 	admin.GET("/units", h.ListUnits)
 	admin.POST("/units", h.CreateUnit)
 	admin.PUT("/units/:id", h.UpdateUnit)
+	admin.GET("/visits/doctors", h.ListDoctors)
 	admin.GET("/visits", h.ListEntries)
 	admin.POST("/visits", h.CreateEntry)
 	admin.PUT("/visits/:id", h.UpdateEntry)

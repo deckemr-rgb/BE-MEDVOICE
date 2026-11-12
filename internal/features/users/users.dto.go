@@ -15,8 +15,9 @@ type CreateRequest struct {
 	// Username kosong = dari bagian depan email, atau NIP.
 	Username    string `json:"username" binding:"max=60"`
 	SimrsUserID string `json:"simrs_user_id" binding:"max=100" example:"D-0012"`
-	// Role kosong = peran terendah yang sah untuk client ini (dokter di RS, superadmin di platform).
-	Role string `json:"role" binding:"max=20" enums:"dokter,admin,superadmin"`
+	// Role: kode peran dari GET /admin/roles (bawaan: dokter, admin; atau peran buatan RS). Kosong = peran bawaan
+	// terendah untuk client ini (dokter di RS, superadmin di platform).
+	Role string `json:"role" binding:"max=40" example:"dokter"`
 	// Title: jabatan (teks bebas), mis. "Dokter Umum", "Sp.PD"; bukan hak akses.
 	Title string `json:"title" binding:"max=80"`
 	// Password kosong = dibuat acak dan ditampilkan SEKALI di respons. Pengguna wajib menggantinya saat login pertama.
@@ -31,7 +32,7 @@ type UpdateRequest struct {
 	Email       *string `json:"email" binding:"omitempty,max=120"`
 	NIP         *string `json:"nip" binding:"omitempty,max=40"`
 	SimrsUserID *string `json:"simrs_user_id" binding:"omitempty,max=100"`
-	Role        *string `json:"role" binding:"omitempty,max=20"`
+	Role        *string `json:"role" binding:"omitempty,max=40"`
 	Title       *string `json:"title" binding:"omitempty,max=80"`
 	Active      *bool   `json:"active"`
 }
@@ -102,6 +103,9 @@ type MeResponse struct {
 	ConsentText string     `json:"consent_text,omitempty"`
 	// MustChangePassword true: semua endpoint selain profil, ganti kata sandi, dan logout ditolak (AUTH_PASSWORD_CHANGE_REQUIRED).
 	MustChangePassword bool `json:"must_change_password"`
+	// Permissions: izin efektif pengguna (mis. "soap:approve"). Frontend menampilkan menu dan tombol menurut daftar ini;
+	// server tetap memeriksa izin di setiap endpoint.
+	Permissions []string `json:"permissions" example:"queue:view,session:record"`
 }
 
 func ToUserResponse(a identity.Account, me uuid.UUID, now time.Time) UserResponse {

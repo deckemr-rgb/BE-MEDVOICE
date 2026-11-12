@@ -67,10 +67,11 @@ func (r *repository) Get(ctx context.Context, id uuid.UUID) (identity.Account, e
 func (r *repository) GetForToken(ctx context.Context, id, jti uuid.UUID) (identity.Account, bool, error) {
 	var a identity.Account
 	var revoked bool
-	err := r.pool.QueryRow(ctx, accountCols+`, EXISTS (SELECT 1 FROM account.revoked_token t WHERE t.jti = $2)
+	err := r.pool.QueryRow(ctx, accountCols+`, EXISTS (SELECT 1 FROM account.revoked_token t WHERE t.jti = $2),
+		ARRAY(SELECT rp.permission_code FROM account.role_permission rp WHERE rp.role_code = u.role ORDER BY 1)
 		FROM account.users u WHERE u.id = $1`, id, jti).Scan(&a.ID, &a.ClientID, &a.Username, &a.Email, &a.NIP, &a.SimrsUserID,
 		&a.DisplayName, &a.Role, &a.Title, &a.PasswordHash, &a.Active, &a.LastLoginAt, &a.CreatedAt, &a.TokenVersion,
-		&a.MustChangePassword, &a.FailedLogins, &a.LockedUntil, &revoked)
+		&a.MustChangePassword, &a.FailedLogins, &a.LockedUntil, &revoked, &a.Permissions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return identity.Account{}, false, identity.ErrUserNotFound
 	}
@@ -123,6 +124,9 @@ func mapWriteErr(err error) error {
 	}
 	if database.IsCheckViolation(err, "users_role_scope") || database.IsForeignKeyViolation(err, "users_role_fkey") {
 		return ErrRoleInvalid
+	}
+	if database.IsCheckViolation(err, "users_last_manager") {
+		return ErrLastAdmin // penjaga database: setiap client harus tetap punya pengelola pengguna aktif
 	}
 	if database.IsCheckViolation(err, "users_username_check") {
 		return ErrUsernameInvalid
@@ -208,48 +212,6 @@ func (r *repository) RevokeToken(ctx context.Context, userID, jti uuid.UUID, exp
 		return fmt.Errorf("users: cabut token: %w", err)
 	}
 	return nil
-}
-
-func (r *repository) CountActive(ctx context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error) {
-	var n int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM account.users WHERE client_id = $1 AND role = $2 AND active AND id <> $3`,
-		clientID, role, exclude).Scan(&n); err != nil {
-		return 0, fmt.Errorf("users: hitung aktif: %w", err)
-	}
-	return n, nil
-}
-
-func scanRole(row pgx.CollectableRow) (Role, error) {
-	var r Role
-	return r, row.Scan(&r.Code, &r.Label, &r.Scope, &r.Rank, &r.Description)
-}
-
-func (r *repository) RolesFor(ctx context.Context, db database.DBTX, clientID uuid.UUID) ([]Role, error) {
-	if db == nil {
-		db = r.pool
-	}
-	rows, err := db.Query(ctx, `SELECT r.code, r.label, r.scope, r.rank, r.description FROM account.role r
-		WHERE r.scope = (SELECT CASE WHEN is_platform THEN 'platform' ELSE 'hospital' END FROM tenant.client WHERE id = $1) ORDER BY r.rank`, clientID)
-	if err != nil {
-		return nil, fmt.Errorf("users: peran: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, scanRole)
-	if err != nil {
-		return nil, fmt.Errorf("users: scan peran: %w", err)
-	}
-	return out, nil
-}
-
-func (r *repository) RoleCatalog(ctx context.Context) ([]Role, error) {
-	rows, err := r.pool.Query(ctx, `SELECT code, label, scope, rank, description FROM account.role ORDER BY rank`)
-	if err != nil {
-		return nil, fmt.Errorf("users: katalog peran: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, scanRole)
-	if err != nil {
-		return nil, fmt.Errorf("users: scan peran: %w", err)
-	}
-	return out, nil
 }
 
 func (r *repository) Me(ctx context.Context, id uuid.UUID) (Me, error) {

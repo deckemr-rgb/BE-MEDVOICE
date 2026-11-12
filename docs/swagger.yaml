@@ -1110,13 +1110,11 @@ definitions:
         maxLength: 200
         type: string
       role:
-        description: Role kosong = peran terendah yang sah untuk client ini (dokter
-          di RS, superadmin di platform).
-        enum:
-        - dokter
-        - admin
-        - superadmin
-        maxLength: 20
+        description: |-
+          Role: kode peran dari GET /admin/roles (bawaan: dokter, admin; atau peran buatan RS). Kosong = peran bawaan
+          terendah untuk client ini (dokter di RS, superadmin di platform).
+        example: dokter
+        maxLength: 40
         type: string
       simrs_user_id:
         example: D-0012
@@ -1184,6 +1182,16 @@ definitions:
         type: boolean
       nip:
         type: string
+      permissions:
+        description: |-
+          Permissions: izin efektif pengguna (mis. "soap:approve"). Frontend menampilkan menu dan tombol menurut daftar ini;
+          server tetap memeriksa izin di setiap endpoint.
+        example:
+        - queue:view
+        - session:record
+        items:
+          type: string
+        type: array
       role:
         type: string
       role_label:
@@ -1211,6 +1219,21 @@ definitions:
         type: string
     required:
     - username
+    type: object
+  users.Permission:
+    properties:
+      code:
+        example: soap:approve
+        type: string
+      description:
+        type: string
+      label:
+        type: string
+      scope:
+        enum:
+        - hospital
+        - platform
+        type: string
     type: object
   users.RejectResetRequest:
     properties:
@@ -1281,6 +1304,86 @@ definitions:
       temporary_password:
         type: string
     type: object
+  users.Role:
+    properties:
+      code:
+        type: string
+      description:
+        type: string
+      is_system:
+        description: 'IsSystem: peran bawaan (dokter, admin, superadmin); tidak bisa
+          diubah atau dihapus.'
+        type: boolean
+      label:
+        type: string
+      permissions:
+        description: 'Permissions: izin yang dimiliki peran ini.'
+        items:
+          type: string
+        type: array
+      rank:
+        type: integer
+      scope:
+        enum:
+        - hospital
+        - platform
+        type: string
+      users:
+        description: 'Users: jumlah pengguna client ini yang memakai peran tersebut.'
+        type: integer
+    type: object
+  users.RoleListResponse:
+    properties:
+      can_manage:
+        description: 'CanManage: pemanggil memegang role:manage (boleh membuat/mengubah
+          peran).'
+        type: boolean
+      permissions:
+        description: 'Permissions: katalog izin yang bisa dipilih untuk peran buatan
+          RS, urut tampil.'
+        items:
+          $ref: '#/definitions/users.Permission'
+        type: array
+      roles:
+        description: 'Roles: peran yang bisa dipasang pada pengguna client ini (bawaan
+          lebih dulu, lalu buatan RS).'
+        items:
+          $ref: '#/definitions/users.Role'
+        type: array
+    type: object
+  users.RolePatch:
+    properties:
+      description:
+        maxLength: 300
+        type: string
+      label:
+        maxLength: 60
+        type: string
+      permissions:
+        items:
+          type: string
+        type: array
+    type: object
+  users.RoleRequest:
+    properties:
+      description:
+        maxLength: 300
+        type: string
+      label:
+        example: Perawat
+        maxLength: 60
+        type: string
+      permissions:
+        example:
+        - queue:view
+        - session:record
+        items:
+          type: string
+        type: array
+    required:
+    - label
+    - permissions
+    type: object
   users.UpdateRequest:
     properties:
       active:
@@ -1296,7 +1399,7 @@ definitions:
         maxLength: 40
         type: string
       role:
-        maxLength: 20
+        maxLength: 40
         type: string
       simrs_user_id:
         maxLength: 100
@@ -1339,6 +1442,26 @@ definitions:
         type: string
       username:
         type: string
+    type: object
+  visits.Doctor:
+    properties:
+      display_name:
+        type: string
+      id:
+        type: string
+      simrs_user_id:
+        type: string
+      title:
+        type: string
+    type: object
+  visits.DoctorListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/visits.Doctor'
+        type: array
+      total:
+        type: integer
     type: object
   visits.EntryListResponse:
     properties:
@@ -1961,6 +2084,213 @@ paths:
       summary: Rahasia penanda-tangan webhook
       tags:
       - admin
+  /api/v1/admin/roles:
+    get:
+      description: |-
+        Peran yang bisa dipasang pada pengguna rumah sakit ini: peran bawaan (dokter, admin) dan peran buatan RS,
+        masing-masing dengan izinnya dan jumlah penggunanya. `permissions` adalah katalog izin untuk peran buatan.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.RoleListResponse'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar peran dan katalog izin
+      tags:
+      - roles
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Peran baru dari izin ber-scope rumah sakit. Izin administratif (mis. user:manage, audit:read) hanya bisa
+        diberikan oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.
+      parameters:
+      - description: Peran
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.RoleRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.Role'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: ROLE_LABEL_TAKEN
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Buat peran rumah sakit
+      tags:
+      - roles
+  /api/v1/admin/roles/{code}:
+    delete:
+      description: Hanya peran buatan RS yang tidak sedang dipakai pengguna (409 ROLE_IN_USE
+        bila masih dipakai).
+      parameters:
+      - description: Kode peran
+        in: path
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Hapus peran rumah sakit
+      tags:
+      - roles
+    put:
+      consumes:
+      - application/json
+      description: |-
+        Hanya peran buatan RS; peran bawaan terkunci (409 ROLE_SYSTEM_LOCKED). `permissions` menggantikan seluruh
+        izin peran dan langsung berlaku untuk semua penggunanya. Mencabut user:manage ditolak (409 USER_LAST_ADMIN)
+        bila itu membuat rumah sakit tanpa pengelola pengguna aktif.
+      parameters:
+      - description: Kode peran
+        in: path
+        name: code
+        required: true
+        type: string
+      - description: Perubahan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/users.RolePatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/users.Role'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Ubah peran rumah sakit
+      tags:
+      - roles
   /api/v1/admin/settings:
     get:
       description: 'Hal teknis server (STT/LLM, GPU, terminologi) sengaja tidak di
@@ -2711,6 +3041,28 @@ paths:
       security:
       - BearerAuth: []
       summary: Ubah kunjungan
+      tags:
+      - visits
+  /api/v1/admin/visits/doctors:
+    get:
+      description: |-
+        Pengguna aktif rumah sakit yang perannya boleh merekam konsultasi (izin session:record). Dipakai form
+        pendaftaran, jadi cukup izin visit:manage (tidak perlu user:manage) dan tanpa email/NIP.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/visits.DoctorListResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Daftar dokter untuk pendaftaran kunjungan
       tags:
       - visits
   /api/v1/auth/login:

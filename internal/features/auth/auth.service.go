@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,7 +147,9 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 		if err := s.Clients.TouchAPIKey(ctx, keyID); err != nil {
 			return middleware.Principal{}, err
 		}
-		return principalFor(client, middleware.KindAPIKey, identity.Account{}, uuid.Nil, cred.IP), nil
+		p := principalFor(client, middleware.KindAPIKey, identity.Account{}, uuid.Nil, cred.IP)
+		p.Permissions = middleware.APIKeyPermissions
+		return p, nil
 	}
 	claims, err := s.Tokens.Parse(cred.BearerToken)
 	if err != nil {
@@ -179,8 +182,12 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 		return middleware.Principal{}, ErrUnauthenticated
 	}
 	p := principalFor(client, middleware.KindUser, acc, claims.SessionID, cred.IP)
+	p.Permissions = acc.Permissions
+	if widget { // token widget: hanya izin klinis yang memang dimiliki pemiliknya
+		p.Permissions = intersect(acc.Permissions, middleware.WidgetPermissions)
+	}
 	p.RateLimit = s.Config.UserRatePerMin // batas RS (client.RateLimit) hanya untuk kunci API
-	if acc.Role == middleware.RoleSuperadmin {
+	if p.Can(middleware.PermHospitalManage) {
 		p.RateLimit = 0 // pengelola platform tidak dibatasi (0 = tanpa batas); login tetap dibatasi LOGIN_RATE_PER_MIN
 	}
 	p.TokenID, p.TokenExpiresAt = claims.ID, claims.ExpiresAt
@@ -192,6 +199,16 @@ func principalFor(c identity.Client, kind string, a identity.Account, scope uuid
 	return middleware.Principal{Kind: kind, ClientID: c.ID, ClientName: c.Name, Adapter: c.Adapter, AllowedOrigins: c.AllowedOrigins,
 		MonthlyQuota: c.MonthlyQuota, RateLimit: c.RateLimit, UserID: a.ID, Username: a.Username, SimrsUserID: a.SimrsUserID, Role: a.Role,
 		SessionScope: scope, IP: ip}
+}
+
+func intersect(have, allowed []string) []string {
+	out := make([]string, 0, len(allowed))
+	for _, x := range have {
+		if slices.Contains(allowed, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func (s *service) IssueWidgetToken(userID, clientID, sessionID uuid.UUID) (string, time.Duration, error) {

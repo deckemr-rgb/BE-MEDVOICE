@@ -187,7 +187,7 @@ func (r *repository) TranscriptStats(ctx context.Context, clientID uuid.UUID) (T
 }
 
 func (r *repository) RoleCatalog(ctx context.Context) ([]Role, error) {
-	rows, err := r.pool.Query(ctx, `SELECT code, label, scope, rank, description FROM account.role ORDER BY rank`)
+	rows, err := r.pool.Query(ctx, `SELECT code, label, scope, rank, description FROM account.role WHERE is_system ORDER BY rank`)
 	if err != nil {
 		return nil, wrap("katalog peran", err)
 	}
@@ -203,7 +203,8 @@ const hospitalSQL = `SELECT c.id, c.name, c.is_platform, c.allowed_origins, c.ra
 	c.simrs_adapter, c.retention_days, c.session_minutes, COALESCE(c.consent_text, ''), c.last_test_at, c.last_test_ok, c.last_test_ms,
 	COALESCE(c.last_test_detail, ''), c.active, c.created_at,
 	(SELECT count(*) FROM account.users u WHERE u.client_id = c.id AND u.active),
-	(SELECT count(*) FROM account.users u WHERE u.client_id = c.id AND u.active AND u.role = 'admin'),
+	(SELECT count(*) FROM account.users u JOIN account.role_permission rp ON rp.role_code = u.role AND rp.permission_code = 'user:manage'
+		WHERE u.client_id = c.id AND u.active),
 	(SELECT count(*) FROM consult.session s WHERE s.client_id = c.id AND s.created_at >= date_trunc('month', now()))
 	FROM tenant.client c WHERE NOT c.is_platform`
 

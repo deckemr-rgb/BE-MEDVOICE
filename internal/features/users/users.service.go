@@ -26,6 +26,10 @@ func NewService(repo Repository, audit auditlog.Recorder, limiter Limiter) Servi
 	return &service{repo: repo, audit: audit, limiter: limiter, now: time.Now}
 }
 
+// permUserManage: izin yang menandai "pengelola pengguna" (sama dengan middleware.PermUserManage; fitur tidak perlu
+// mengimpor middleware hanya untuk satu konstanta di lapisan service).
+const permUserManage = "user:manage"
+
 func norm(s string) string { return strings.TrimSpace(s) }
 
 func checkIdentity(email, nip string) error {
@@ -70,15 +74,9 @@ func (s *service) List(ctx context.Context, clientID, me uuid.UUID, q string) (L
 	if err != nil {
 		return ListResponse{}, err
 	}
-	catalog, err := s.repo.RoleCatalog(ctx)
-	if err != nil {
-		return ListResponse{}, err
-	}
 	out := ListResponse{Total: len(items), Items: items, Roles: make([]string, len(roles)), RoleLabels: map[string]string{}}
 	for i, r := range roles {
 		out.Roles[i] = r.Code
-	}
-	for _, r := range catalog {
 		out.RoleLabels[r.Code] = r.Label
 	}
 	return out, nil
@@ -194,14 +192,23 @@ func (s *service) Update(ctx context.Context, by auditlog.Actor, clientID, userI
 	if self && (!next.Active || next.Role != cur.Role) {
 		return ErrCannotModifySelf // tak boleh mengunci/menurunkan/menaikkan diri sendiri
 	}
-	top := roles[len(roles)-1].Code
-	if cur.Role == top && cur.Active && !(next.Role == top && next.Active) {
-		others, err := s.repo.CountActive(ctx, clientID, top, userID)
+	// Pengelola pengguna = peran yang memegang user:manage. Setiap RS/platform wajib punya minimal satu yang aktif
+	// (trigger database menjaga hal yang sama untuk request paralel).
+	manages := func(code string) bool {
+		for _, r := range roles {
+			if r.Code == code {
+				return r.Can(permUserManage)
+			}
+		}
+		return false
+	}
+	if cur.Active && manages(cur.Role) && !(next.Active && manages(next.Role)) {
+		others, err := s.repo.CountActiveManagers(ctx, clientID, userID)
 		if err != nil {
 			return err
 		}
 		if others == 0 {
-			return ErrLastAdmin // setiap RS/platform wajib punya minimal satu pengelola aktif
+			return ErrLastAdmin
 		}
 	}
 	if err := s.repo.Update(ctx, next); err != nil {
@@ -264,12 +271,15 @@ func (s *service) ResetPassword(ctx context.Context, by auditlog.Actor, clientID
 	return out, nil
 }
 
-func (s *service) Me(ctx context.Context, userID uuid.UUID, scoped bool) (MeResponse, error) {
+func (s *service) Me(ctx context.Context, userID uuid.UUID, scoped bool, permissions []string) (MeResponse, error) {
 	m, err := s.repo.Me(ctx, userID)
 	if err != nil {
 		return MeResponse{}, err
 	}
-	return MeResponse{ID: m.ID, DisplayName: m.DisplayName, Username: m.Username, Client: m.ClientName, Scoped: scoped, Email: m.Email, NIP: m.NIP,
+	if permissions == nil {
+		permissions = []string{}
+	}
+	return MeResponse{Permissions: permissions, ID: m.ID, DisplayName: m.DisplayName, Username: m.Username, Client: m.ClientName, Scoped: scoped, Email: m.Email, NIP: m.NIP,
 		Role: m.Role, RoleLabel: m.RoleLabel, SimrsUserID: m.SimrsUserID, Title: m.Title, LastLoginAt: m.LastLoginAt, ConsentText: m.ConsentText,
 		MustChangePassword: m.MustChangePassword && !scoped}, nil
 }

@@ -147,6 +147,26 @@ func (h *Handler) ListEntries(c *gin.Context) {
 	response.JSON(c, http.StatusOK, out)
 }
 
+// ListDoctors godoc
+//
+//	@Summary		Daftar dokter untuk pendaftaran kunjungan
+//	@Description	Pengguna aktif rumah sakit yang perannya boleh merekam konsultasi (izin session:record). Dipakai form
+//	@Description	pendaftaran, jadi cukup izin visit:manage (tidak perlu user:manage) dan tanpa email/NIP.
+//	@Tags			visits
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	response.Envelope{data=DoctorListResponse}
+//	@Router			/api/v1/admin/visits/doctors [get]
+func (h *Handler) ListDoctors(c *gin.Context) {
+	p, _ := middleware.PrincipalFrom(c)
+	out, err := h.svc.ListDoctors(c.Request.Context(), p.ClientID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, out)
+}
+
 // CreateEntry godoc
 //
 //	@Summary		Daftarkan kunjungan pasien

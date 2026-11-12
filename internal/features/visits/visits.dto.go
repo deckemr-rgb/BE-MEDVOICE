@@ -27,6 +27,11 @@ type UnitListResponse struct {
 	Items []UnitResponse `json:"items"`
 }
 
+type DoctorListResponse struct {
+	Total int      `json:"total"`
+	Items []Doctor `json:"items"`
+}
+
 type EntryRequest struct {
 	NoRawat  string    `json:"no_rawat" binding:"required,max=100" example:"2026/11/12/0001"`
 	UnitID   uuid.UUID `json:"unit_id" binding:"required"`

@@ -18,8 +18,8 @@ func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	me.GET("", h.Me)
 	me.POST("/password", h.ChangePassword)
 
-	// Admin RS (atau superadmin di client platform-nya): pengguna client-nya sendiri.
-	admin := authed.Group("/admin/users", middleware.RequireRole(middleware.RoleAdmin, middleware.RoleSuperadmin))
+	// Pengelola pengguna (izin user:manage): pengguna client-nya sendiri. Superadmin memakainya untuk akun platform.
+	admin := authed.Group("/admin/users", middleware.RequirePermission(middleware.PermUserManage))
 	admin.GET("", h.List)
 	admin.POST("", h.Create)
 	// Didaftarkan berdampingan dengan "/:id": segmen statis ini menang atas parameter.
@@ -31,8 +31,16 @@ func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	admin.POST("/:id/reset-password", h.ResetPassword)
 	admin.POST("/:id/unlock", h.Unlock)
 
-	// Superadmin: pengguna RS mana pun; aturan keamanannya sama persis (lihat users.platform.go).
-	platform := authed.Group("/platform/hospitals/:hid/users", middleware.RequireRole(middleware.RoleSuperadmin))
+	// Peran dan izin rumah sakit (lihat users.roles.go). Daftar peran boleh dibaca siapa pun yang mengelola pengguna
+	// (untuk memilih peran); mengubahnya butuh role:manage.
+	authed.GET("/admin/roles", middleware.RequirePermission(middleware.PermUserManage), h.ListRoles)
+	roles := authed.Group("/admin/roles", middleware.RequirePermission(middleware.PermRoleManage))
+	roles.POST("", h.CreateRole)
+	roles.PUT("/:code", h.UpdateRole)
+	roles.DELETE("/:code", h.DeleteRole)
+
+	// Pengelola platform (izin hospital:manage): pengguna RS mana pun; aturan keamanannya sama persis (lihat users.platform.go).
+	platform := authed.Group("/platform/hospitals/:hid/users", middleware.RequirePermission(middleware.PermHospitalManage))
 	platform.GET("", h.PlatformList)
 	platform.POST("", h.PlatformCreate)
 	platform.GET("/password-reset-requests", h.PlatformListResetRequests)

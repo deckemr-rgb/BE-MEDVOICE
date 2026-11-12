@@ -24,6 +24,7 @@ type fakeRepo struct {
 	Repository
 	accounts map[uuid.UUID]identity.Account
 	platform uuid.UUID
+	roles    []customRole
 	resets   []ResetEntry
 }
 
@@ -33,13 +34,22 @@ func newFakeRepo() *fakeRepo {
 
 func (f *fakeRepo) RolesFor(_ context.Context, _ database.DBTX, clientID uuid.UUID) ([]Role, error) {
 	if clientID == f.platform {
-		return []Role{{Code: "superadmin", Rank: 3}}, nil
+		return []Role{{Code: "superadmin", Label: "Superadmin", Rank: 3, IsSystem: true, Permissions: []string{"hospital:manage", "user:manage"}}}, nil
 	}
-	return []Role{{Code: "dokter", Rank: 1}, {Code: "admin", Rank: 2}}, nil
+	out := []Role{{Code: "dokter", Label: "Dokter", Rank: 1, IsSystem: true, Permissions: []string{"queue:view", "session:record", "soap:approve"}},
+		{Code: "admin", Label: "Admin RS", Rank: 2, IsSystem: true, Permissions: []string{"queue:view", "session:record", "soap:approve", "user:manage", "role:manage", "audit:read"}}}
+	for _, r := range f.roles {
+		if r.client == clientID {
+			out = append(out, r.Role)
+		}
+	}
+	return out, nil
 }
 
-func (f *fakeRepo) RoleCatalog(context.Context) ([]Role, error) {
-	return []Role{{Code: "dokter", Label: "Dokter"}, {Code: "admin", Label: "Admin RS"}, {Code: "superadmin", Label: "Superadmin"}}, nil
+// customRole: peran buatan RS di memori.
+type customRole struct {
+	Role
+	client uuid.UUID
 }
 
 func (f *fakeRepo) Create(_ context.Context, _ database.DBTX, a *identity.Account) error {
@@ -84,11 +94,17 @@ func (f *fakeRepo) SetPasswordHash(_ context.Context, id uuid.UUID, hash string,
 	return nil
 }
 
-func (f *fakeRepo) CountActive(_ context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error) {
+func (f *fakeRepo) CountActiveManagers(ctx context.Context, clientID, exclude uuid.UUID) (int, error) {
+	roles, _ := f.RolesFor(ctx, nil, clientID)
 	n := 0
 	for _, a := range f.accounts {
-		if a.ClientID == clientID && a.Role == role && a.Active && a.ID != exclude {
-			n++
+		if a.ClientID != clientID || !a.Active || a.ID == exclude {
+			continue
+		}
+		for _, r := range roles {
+			if r.Code == a.Role && r.Can("user:manage") {
+				n++
+			}
 		}
 	}
 	return n, nil

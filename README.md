@@ -162,8 +162,29 @@ tersedia tetapi belum terdaftar karena butuh `RefsResolver` dari SIMRS (ID Patie
   dicatat sebagai `visit.list_viewed` (tanggal dan jumlah saja), paling sering sekali per 5 menit per pengguna dan tanggal.
 - **Retensi data kunjungan**: `visit.entry` (identitas pasien) yang tanggalnya lebih tua dari masa simpan RS (atau
   `TRANSCRIPT_RETENTION_DAYS`) dihapus berkala oleh worker bersama transkrip; audit `visit.purged` mencatat jumlahnya.
-- **Superadmin tanpa data klinis**: rute sesi, antrean, review, dan pencarian kode menjawab 403 `CLINICAL_ROLE_REQUIRED`
-  untuk superadmin (`middleware.RequireClinical`).
+- **Superadmin tanpa data klinis**: peran superadmin tidak memegang izin klinis, jadi rute sesi, antrean, review, dan pencarian kode menjawab 403 `FORBIDDEN`
+  (lihat RBAC di bawah).
+
+## 8. Hak akses (RBAC berbasis izin)
+
+Rute memeriksa **izin** (`middleware.RequirePermission("soap:approve")`), bukan peran. Peran hanyalah kumpulan izin di
+`account.role_permission`; satu pengguna satu peran. Izin dimuat dari database di setiap request, jadi perubahan langsung berlaku.
+
+| Izin | Untuk |
+|---|---|
+| `queue:view`, `session:record`, `session:read`, `soap:edit`, `soap:approve`, `soap:submit` | kerja klinis (dokter) |
+| `visit:manage`, `user:manage`, `role:manage`, `integration:manage`, `settings:manage`, `audit:read` | administrasi rumah sakit |
+| `hospital:manage`, `system:read` | platform (superadmin) |
+
+- **Peran bawaan** (`dokter`, `admin`, `superadmin`) terkunci. **Peran buatan RS** dikelola lewat `/admin/roles` (izin
+  `role:manage`): mis. perawat yang boleh merekam tetapi tidak menyetujui, atau auditor yang hanya membaca log audit.
+- **Tanpa eskalasi**: izin administratif hanya bisa diberikan (ke peran atau lewat pemasangan peran) oleh orang yang
+  memegangnya sendiri; izin klinis bebas diberikan (`Principal.CanGrant`, 403 `ROLE_ESCALATION`).
+- **Kunci API** memegang set tetap `session:record`, `session:read`, `soap:submit`; **token widget** memegang irisan izin
+  pemiliknya dengan izin klinis satu sesi.
+- **Pengelola terakhir**: setiap client harus tetap punya minimal satu pengguna aktif ber-izin `user:manage`; dijaga service
+  dan trigger database (`users_last_manager`).
+- `GET /me` mengembalikan `permissions`; frontend menampilkan menu dan tombol menurut daftar itu.
 
 ## Troubleshooting
 

@@ -8,10 +8,10 @@ import (
 
 // RegisterRoutes mendaftarkan endpoint audit. authed harus sudah memakai middleware.Authenticate.
 func RegisterRoutes(authed *gin.RouterGroup, h *Handler) {
-	authed.GET("/sessions/:id/audit", middleware.RequireClinical(), h.BySession)
+	authed.GET("/sessions/:id/audit", middleware.RequirePermission(middleware.PermSessionRead), h.BySession)
 
-	admin := authed.Group("/admin", middleware.RequireRole(middleware.RoleAdmin, middleware.RoleSuperadmin))
-	admin.GET("/audit", h.List)
-	admin.GET("/audit.csv", h.CSV)
-	admin.GET("/integration/webhook-log", h.WebhookLog)
+	audit := middleware.RequirePermission(middleware.PermAuditRead)
+	authed.GET("/admin/audit", audit, h.List)
+	authed.GET("/admin/audit.csv", audit, h.CSV)
+	authed.GET("/admin/integration/webhook-log", middleware.RequirePermission(middleware.PermIntegrationManage), h.WebhookLog)
 }

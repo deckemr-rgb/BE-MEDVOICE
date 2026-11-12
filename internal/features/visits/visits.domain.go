@@ -62,6 +62,14 @@ type Entry struct {
 	State         string
 }
 
+// Doctor adalah pengguna yang bisa ditugaskan pada kunjungan (hanya yang perlu untuk memilih: tanpa email/NIP).
+type Doctor struct {
+	ID          uuid.UUID `json:"id"`
+	DisplayName string    `json:"display_name"`
+	SimrsUserID string    `json:"simrs_user_id"`
+	Title       string    `json:"title,omitempty"`
+}
+
 // EntryFilter menyaring daftar kunjungan satu RS pada satu tanggal; uuid.Nil = tanpa saringan.
 type EntryFilter struct {
 	ClientID uuid.UUID
@@ -84,6 +92,8 @@ type Repository interface {
 	UpdateEntry(ctx context.Context, en Entry, e auditlog.Entry) error
 	// UpsertEntry menyimpan kunjungan menurut (RS, no_rawat); dipakai sinkronisasi dari SIMRS.
 	UpsertEntry(ctx context.Context, en Entry) error
+	// ListDoctors: pengguna aktif RS yang perannya boleh merekam konsultasi (izin session:record), urut nama.
+	ListDoctors(ctx context.Context, clientID uuid.UUID) ([]Doctor, error)
 	// DoctorBySimrsID mencari pengguna aktif RS menurut kode dokter di SIMRS.
 	DoctorBySimrsID(ctx context.Context, clientID uuid.UUID, simrsUserID string) (uuid.UUID, bool, error)
 
@@ -106,6 +116,8 @@ type Service interface {
 	// ListEntries mencatat audit "visit.list_viewed" (siapa melihat daftar pasien tanggal berapa), paling sering sekali per
 	// viewAuditEvery untuk pengguna dan tanggal yang sama supaya pemuatan ulang halaman tidak membanjiri audit.
 	ListEntries(ctx context.Context, by auditlog.Actor, q EntryQuery) (EntryListResponse, error)
+	// ListDoctors: dokter yang bisa dipilih pada form pendaftaran kunjungan.
+	ListDoctors(ctx context.Context, clientID uuid.UUID) (DoctorListResponse, error)
 	CreateEntry(ctx context.Context, by auditlog.Actor, req EntryRequest) (EntryResponse, error)
 	UpdateEntry(ctx context.Context, by auditlog.Actor, id uuid.UUID, req EntryPatch) (EntryResponse, error)
 	// Sync: SIMRS (kunci API) mengirim kunjungan; tiap butir disimpan menurut no_rawat, butir yang salah dilaporkan per indeks.

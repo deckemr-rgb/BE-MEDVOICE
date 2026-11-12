@@ -41,15 +41,26 @@ func WithPrincipal(p middleware.Principal) gin.HandlerFunc {
 	}
 }
 
-// UserPrincipal: pengguna login pada RS acak dengan peran tertentu.
+// SystemRolePermissions: izin tiga peran bawaan, cermin dari migrasi 000008_rbac (uji integrasi memastikan keduanya sama).
+var SystemRolePermissions = map[string][]string{
+	middleware.RoleDoctor: {middleware.PermQueueView, middleware.PermSessionRecord, middleware.PermSessionRead, middleware.PermSOAPEdit,
+		middleware.PermSOAPApprove, middleware.PermSOAPSubmit},
+	middleware.RoleAdmin: {middleware.PermQueueView, middleware.PermSessionRecord, middleware.PermSessionRead, middleware.PermSOAPEdit,
+		middleware.PermSOAPApprove, middleware.PermSOAPSubmit, middleware.PermVisitManage, middleware.PermUserManage, middleware.PermRoleManage,
+		middleware.PermIntegrationManage, middleware.PermSettingsManage, middleware.PermAuditRead},
+	middleware.RoleSuperadmin: {middleware.PermHospitalManage, middleware.PermSystemRead, middleware.PermUserManage, middleware.PermAuditRead},
+}
+
+// UserPrincipal: pengguna login pada RS acak dengan peran bawaan tertentu beserta izinnya.
 func UserPrincipal(role string) middleware.Principal {
 	return middleware.Principal{Kind: middleware.KindUser, ClientID: uuid.New(), ClientName: "rs-uji", Adapter: "mock",
-		UserID: uuid.New(), Username: "tester", SimrsUserID: "D-1", Role: role, RateLimit: 1000}
+		UserID: uuid.New(), Username: "tester", SimrsUserID: "D-1", Role: role, RateLimit: 1000, Permissions: SystemRolePermissions[role]}
 }
 
 // APIKeyPrincipal: server RS lewat kunci API.
 func APIKeyPrincipal() middleware.Principal {
-	return middleware.Principal{Kind: middleware.KindAPIKey, ClientID: uuid.New(), ClientName: "rs-uji", Adapter: "mock", RateLimit: 1000}
+	return middleware.Principal{Kind: middleware.KindAPIKey, ClientID: uuid.New(), ClientName: "rs-uji", Adapter: "mock", RateLimit: 1000,
+		Permissions: middleware.APIKeyPermissions}
 }
 
 // Do mengirim request ke handler tanpa membuka port.

@@ -678,6 +678,377 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/admin/roles": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Peran yang bisa dipasang pada pengguna rumah sakit ini: peran bawaan (dokter, admin) dan peran buatan RS,\nmasing-masing dengan izinnya dan jumlah penggunanya. ` + "`" + `permissions` + "`" + ` adalah katalog izin untuk peran buatan.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Daftar peran dan katalog izin",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/users.RoleListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Peran baru dari izin ber-scope rumah sakit. Izin administratif (mis. user:manage, audit:read) hanya bisa\ndiberikan oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Buat peran rumah sakit",
+                "parameters": [
+                    {
+                        "description": "Peran",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/users.RoleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/users.Role"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "ROLE_LABEL_TAKEN",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/roles/{code}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Hanya peran buatan RS; peran bawaan terkunci (409 ROLE_SYSTEM_LOCKED). ` + "`" + `permissions` + "`" + ` menggantikan seluruh\nizin peran dan langsung berlaku untuk semua penggunanya. Mencabut user:manage ditolak (409 USER_LAST_ADMIN)\nbila itu membuat rumah sakit tanpa pengelola pengguna aktif.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Ubah peran rumah sakit",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Kode peran",
+                        "name": "code",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Perubahan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/users.RolePatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/users.Role"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Hanya peran buatan RS yang tidak sedang dipakai pengguna (409 ROLE_IN_USE bila masih dipakai).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Hapus peran rumah sakit",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Kode peran",
+                        "name": "code",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "additionalProperties": {
+                                                "type": "boolean"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/settings": {
             "get": {
                 "security": [
@@ -1912,6 +2283,43 @@ const docTemplate = `{
                                     "properties": {
                                         "error": {
                                             "$ref": "#/definitions/response.ErrorBody"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/visits/doctors": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Pengguna aktif rumah sakit yang perannya boleh merekam konsultasi (izin session:record). Dipakai form\npendaftaran, jadi cukup izin visit:manage (tidak perlu user:manage) dan tanpa email/NIP.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "visits"
+                ],
+                "summary": "Daftar dokter untuk pendaftaran kunjungan",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/visits.DoctorListResponse"
                                         }
                                     }
                                 }
@@ -6480,14 +6888,10 @@ const docTemplate = `{
                     "maxLength": 200
                 },
                 "role": {
-                    "description": "Role kosong = peran terendah yang sah untuk client ini (dokter di RS, superadmin di platform).",
+                    "description": "Role: kode peran dari GET /admin/roles (bawaan: dokter, admin; atau peran buatan RS). Kosong = peran bawaan\nterendah untuk client ini (dokter di RS, superadmin di platform).",
                     "type": "string",
-                    "maxLength": 20,
-                    "enum": [
-                        "dokter",
-                        "admin",
-                        "superadmin"
-                    ]
+                    "maxLength": 40,
+                    "example": "dokter"
                 },
                 "simrs_user_id": {
                     "type": "string",
@@ -6576,6 +6980,17 @@ const docTemplate = `{
                 "nip": {
                     "type": "string"
                 },
+                "permissions": {
+                    "description": "Permissions: izin efektif pengguna (mis. \"soap:approve\"). Frontend menampilkan menu dan tombol menurut daftar ini;\nserver tetap memeriksa izin di setiap endpoint.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "queue:view",
+                        "session:record"
+                    ]
+                },
                 "role": {
                     "type": "string"
                 },
@@ -6612,6 +7027,28 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 200,
                     "example": "budi@rs-contoh.id"
+                }
+            }
+        },
+        "users.Permission": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": "soap:approve"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "hospital",
+                        "platform"
+                    ]
                 }
             }
         },
@@ -6713,6 +7150,115 @@ const docTemplate = `{
                 }
             }
         },
+        "users.Role": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "is_system": {
+                    "description": "IsSystem: peran bawaan (dokter, admin, superadmin); tidak bisa diubah atau dihapus.",
+                    "type": "boolean"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "permissions": {
+                    "description": "Permissions: izin yang dimiliki peran ini.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rank": {
+                    "type": "integer"
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "hospital",
+                        "platform"
+                    ]
+                },
+                "users": {
+                    "description": "Users: jumlah pengguna client ini yang memakai peran tersebut.",
+                    "type": "integer"
+                }
+            }
+        },
+        "users.RoleListResponse": {
+            "type": "object",
+            "properties": {
+                "can_manage": {
+                    "description": "CanManage: pemanggil memegang role:manage (boleh membuat/mengubah peran).",
+                    "type": "boolean"
+                },
+                "permissions": {
+                    "description": "Permissions: katalog izin yang bisa dipilih untuk peran buatan RS, urut tampil.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/users.Permission"
+                    }
+                },
+                "roles": {
+                    "description": "Roles: peran yang bisa dipasang pada pengguna client ini (bawaan lebih dulu, lalu buatan RS).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/users.Role"
+                    }
+                }
+            }
+        },
+        "users.RolePatch": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "label": {
+                    "type": "string",
+                    "maxLength": 60
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "users.RoleRequest": {
+            "type": "object",
+            "required": [
+                "label",
+                "permissions"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "label": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "example": "Perawat"
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "queue:view",
+                        "session:record"
+                    ]
+                }
+            }
+        },
         "users.UpdateRequest": {
             "type": "object",
             "properties": {
@@ -6734,7 +7280,7 @@ const docTemplate = `{
                 },
                 "role": {
                     "type": "string",
-                    "maxLength": 20
+                    "maxLength": 40
                 },
                 "simrs_user_id": {
                     "type": "string",
@@ -6792,6 +7338,37 @@ const docTemplate = `{
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "visits.Doctor": {
+            "type": "object",
+            "properties": {
+                "display_name": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "simrs_user_id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "visits.DoctorListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/visits.Doctor"
+                    }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },

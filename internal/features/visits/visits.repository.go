@@ -236,6 +236,24 @@ func (r *repository) UpsertEntry(ctx context.Context, en Entry) error {
 	return wrap("simpan kunjungan", err)
 }
 
+func (r *repository) ListDoctors(ctx context.Context, clientID uuid.UUID) ([]Doctor, error) {
+	rows, err := r.pool.Query(ctx, `SELECT u.id, u.display_name, u.simrs_user_id, COALESCE(u.title, '') FROM account.users u
+		WHERE u.client_id = $1 AND u.active
+		  AND EXISTS (SELECT 1 FROM account.role_permission rp WHERE rp.role_code = u.role AND rp.permission_code = 'session:record')
+		ORDER BY lower(u.display_name)`, clientID)
+	if err != nil {
+		return nil, fmt.Errorf("visits: daftar dokter: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Doctor, error) {
+		var d Doctor
+		return d, row.Scan(&d.ID, &d.DisplayName, &d.SimrsUserID, &d.Title)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("visits: scan dokter: %w", err)
+	}
+	return out, nil
+}
+
 func (r *repository) DoctorBySimrsID(ctx context.Context, clientID uuid.UUID, simrsUserID string) (uuid.UUID, bool, error) {
 	var id uuid.UUID
 	err := r.pool.QueryRow(ctx, `SELECT id FROM account.users WHERE client_id = $1 AND simrs_user_id = $2 AND active`, clientID, simrsUserID).Scan(&id)

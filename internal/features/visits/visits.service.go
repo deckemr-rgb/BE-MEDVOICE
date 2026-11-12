@@ -112,6 +112,17 @@ func (s *service) UpdateUnit(ctx context.Context, by auditlog.Actor, id uuid.UUI
 	return toUnitResponse(u), nil
 }
 
+func (s *service) ListDoctors(ctx context.Context, clientID uuid.UUID) (DoctorListResponse, error) {
+	docs, err := s.repo.ListDoctors(ctx, clientID)
+	if err != nil {
+		return DoctorListResponse{}, err
+	}
+	if docs == nil {
+		docs = []Doctor{}
+	}
+	return DoctorListResponse{Total: len(docs), Items: docs}, nil
+}
+
 // ---- kunjungan
 
 // shouldAuditView melaporkan apakah tampilan daftar ini perlu dicatat (belum dicatat dalam viewAuditEvery terakhir).

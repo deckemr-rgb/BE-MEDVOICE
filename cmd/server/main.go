@@ -17,9 +17,11 @@
 //	@tag.name					auth
 //	@tag.description			Login, logout, dan pengajuan lupa kata sandi
 //	@tag.name					users
-//	@tag.description			Profil dan manajemen pengguna (admin RS, superadmin)
+//	@tag.description			Profil dan manajemen pengguna (izin user:manage; pengelola platform untuk RS mana pun)
 //	@tag.name					sessions
 //	@tag.description			Sesi konsultasi: consent, audio, pipeline, review, SOAP, kode, kirim ke SIMRS
+//	@tag.name					roles
+//	@tag.description			Peran dan izin (RBAC): peran bawaan dan peran buatan rumah sakit
 //	@tag.name					visits
 //	@tag.description			Unit/poli dan antrean kunjungan pasien (admin RS; sinkronisasi dari SIMRS lewat kunci API)
 //	@tag.name					terminology

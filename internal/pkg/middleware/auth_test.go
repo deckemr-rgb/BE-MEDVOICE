@@ -55,7 +55,8 @@ func newApp(a Authenticator, lim RateLimiter) *gin.Engine {
 	g.GET("/any", func(c *gin.Context) { c.Status(200) })
 	g.GET("/user", RequireUser(), func(c *gin.Context) { c.Status(200) })
 	g.GET("/key", RequireAPIKey(), func(c *gin.Context) { c.Status(200) })
-	g.GET("/admin", RequireRole(RoleAdmin, RoleSuperadmin), func(c *gin.Context) { c.Status(200) })
+	g.GET("/admin", RequirePermission(PermUserManage), func(c *gin.Context) { c.Status(200) })
+	g.GET("/approve", RequirePermission(PermSessionRead, PermSOAPApprove), func(c *gin.Context) { c.Status(200) })
 	return r
 }
 
@@ -70,13 +71,16 @@ func do(r http.Handler, path string, hdr map[string]string) int {
 }
 
 func TestAuthenticateAndRoles(t *testing.T) {
-	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Role: RoleDoctor, AllowedOrigins: []string{"http://rs.example"}}
+	clinical := []string{PermQueueView, PermSessionRecord, PermSessionRead, PermSOAPEdit, PermSOAPApprove, PermSOAPSubmit}
+	doctor := Principal{Kind: KindUser, ClientID: uuid.New(), UserID: uuid.New(), Role: RoleDoctor, AllowedOrigins: []string{"http://rs.example"}, Permissions: clinical}
 	admin := doctor
-	admin.Role = RoleAdmin
-	widget := doctor
-	widget.Role, widget.SessionScope = RoleAdmin, uuid.New()
-	key := Principal{Kind: KindAPIKey, ClientID: doctor.ClientID}
-	r := newApp(fakeAuth{byKey: map[string]Principal{"mvk_1": key}, byToken: map[string]Principal{"tok-dokter": doctor, "tok-admin": admin, "tok-widget": widget}}, fakeLimiter{true})
+	admin.Role, admin.Permissions = RoleAdmin, append([]string{PermUserManage, PermRoleManage}, clinical...)
+	widget := doctor // token widget milik admin: izinnya dibatasi ke izin klinis satu sesi
+	widget.Role, widget.SessionScope, widget.Permissions = RoleAdmin, uuid.New(), WidgetPermissions
+	perawat := doctor // peran buatan RS: boleh merekam dan membaca, tidak boleh menyetujui
+	perawat.Role, perawat.Permissions = "r-perawat", []string{PermQueueView, PermSessionRecord, PermSessionRead}
+	key := Principal{Kind: KindAPIKey, ClientID: doctor.ClientID, Permissions: APIKeyPermissions}
+	r := newApp(fakeAuth{byKey: map[string]Principal{"mvk_1": key}, byToken: map[string]Principal{"tok-dokter": doctor, "tok-admin": admin, "tok-widget": widget, "tok-perawat": perawat}}, fakeLimiter{true})
 
 	assert.Equal(t, 401, do(r, "/api/any", nil), "tanpa kredensial")
 	assert.Equal(t, 401, do(r, "/api/any", map[string]string{"Authorization": "Bearer salah"}))
@@ -88,10 +92,15 @@ func TestAuthenticateAndRoles(t *testing.T) {
 	assert.Equal(t, 403, do(r, "/api/key", map[string]string{"Authorization": "Bearer tok-dokter"}))
 	assert.Equal(t, 200, do(r, "/api/key", map[string]string{"X-API-Key": "mvk_1"}))
 
-	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-dokter"}), "dokter bukan admin")
+	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-dokter"}), "dokter tidak memegang user:manage")
 	assert.Equal(t, 200, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-admin"}))
 	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"Authorization": "Bearer tok-widget"}), "token widget tidak boleh ke halaman admin")
 	assert.Equal(t, 403, do(r, "/api/admin", map[string]string{"X-API-Key": "mvk_1"}))
+
+	// Izin, bukan peran: rute yang butuh dua izin menolak siapa pun yang kurang salah satunya.
+	assert.Equal(t, 200, do(r, "/api/approve", map[string]string{"Authorization": "Bearer tok-dokter"}))
+	assert.Equal(t, 403, do(r, "/api/approve", map[string]string{"Authorization": "Bearer tok-perawat"}), "peran buatan tanpa soap:approve")
+	assert.Equal(t, 403, do(r, "/api/approve", map[string]string{"X-API-Key": "mvk_1"}), "kunci API tidak boleh menyetujui SOAP")
 }
 
 func TestOriginEnforcedPerClient(t *testing.T) {
@@ -189,4 +198,15 @@ func TestAccessLogIdentifiesCallerByIDOnly(t *testing.T) {
 	buf.Reset()
 	assert.Equal(t, 401, do(r, "/api/any", nil))
 	assert.NotContains(t, buf.String(), "user_id", "request yang tidak dikenali tidak punya ID")
+}
+
+func TestCanGrantBlocksAdministrativeEscalation(t *testing.T) {
+	hr := Principal{Kind: KindUser, Permissions: []string{PermUserManage}}
+	assert.True(t, hr.CanGrant([]string{PermQueueView, PermSessionRecord, PermSOAPApprove}), "izin klinis selalu boleh diberikan")
+	assert.True(t, hr.CanGrant([]string{PermUserManage}), "izin administratif yang ia pegang")
+	assert.False(t, hr.CanGrant([]string{PermSessionRecord, PermAuditRead}), "izin administratif yang tidak ia pegang")
+	assert.False(t, hr.CanGrant([]string{PermRoleManage}))
+	platform := Principal{Kind: KindUser, Permissions: []string{PermHospitalManage, PermUserManage}}
+	assert.True(t, platform.CanGrant([]string{PermIntegrationManage, PermSettingsManage, PermRoleManage}), "pengelola platform boleh memasang peran RS apa pun")
+	assert.True(t, Principal{}.CanGrant(nil))
 }

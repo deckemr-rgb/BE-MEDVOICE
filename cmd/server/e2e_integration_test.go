@@ -30,6 +30,7 @@ import (
 	"medvoice-server/internal/pkg/config"
 	"medvoice-server/internal/pkg/database"
 	"medvoice-server/internal/pkg/password"
+	"medvoice-server/internal/pkg/testutil"
 )
 
 // Uji ujung-ke-ujung terhadap PostgreSQL sungguhan dengan ai-backend PALSU (httptest). Butuh TEST_DATABASE_URL ke
@@ -437,7 +438,7 @@ func TestEndToEnd(t *testing.T) {
 	assert.Equal(t, 5, visits.Total, "kunjungan hari ini tidak tersentuh")
 	code, e = c.do("GET", "/api/v1/queue", nil, sa)
 	assert.Equal(t, 403, code, "superadmin tidak punya akses data klinis")
-	assert.Equal(t, "CLINICAL_ROLE_REQUIRED", e.Error.Code)
+	assert.Equal(t, "FORBIDDEN", e.Error.Code, "superadmin tidak memegang queue:view")
 
 	// --- dokter: sesi, audio, selesai, pipeline ---
 	c.ok("POST", "/api/v1/auth/login", map[string]any{"username": "budi@rs-uji.example", "password": doc.TemporaryPassword}, nil, 200, &tok)
@@ -763,6 +764,143 @@ func TestEndToEnd(t *testing.T) {
 	assert.Equal(t, 200, rec.Code)
 	assert.Equal(t, "http://simrs.rs-uji.example", rec.Header().Get("Access-Control-Allow-Origin"))
 
+	// --- RBAC: izin, peran buatan RS, pencegahan eskalasi, penjaga pengelola terakhir ---
+	// Izin peran bawaan di database sama dengan yang dipakai unit test (testutil.SystemRolePermissions).
+	for role, want := range testutil.SystemRolePermissions {
+		var got []string
+		require.NoError(t, pool.QueryRow(ctx, `SELECT ARRAY(SELECT permission_code FROM account.role_permission WHERE role_code = $1 ORDER BY 1)`, role).Scan(&got))
+		assert.ElementsMatch(t, want, got, "izin peran %s", role)
+	}
+	var mePerm struct {
+		Role        string   `json:"role"`
+		Permissions []string `json:"permissions"`
+	}
+	c.ok("GET", "/api/v1/me", nil, sa, 200, &mePerm)
+	assert.ElementsMatch(t, testutil.SystemRolePermissions["superadmin"], mePerm.Permissions)
+	code, _ = c.do("GET", "/api/v1/admin/integration", nil, sa)
+	assert.Equal(t, 403, code, "integrasi adalah milik tiap RS, bukan platform")
+	c.ok("GET", "/api/v1/platform/system", nil, sa, 200, nil)
+	c.ok("GET", "/api/v1/me", nil, dr, 200, &mePerm)
+	assert.ElementsMatch(t, testutil.SystemRolePermissions["dokter"], mePerm.Permissions)
+
+	var roleList struct {
+		CanManage bool `json:"can_manage"`
+		Roles     []struct {
+			Code        string   `json:"code"`
+			Label       string   `json:"label"`
+			IsSystem    bool     `json:"is_system"`
+			Permissions []string `json:"permissions"`
+			Users       int      `json:"users"`
+		} `json:"roles"`
+		Permissions []struct {
+			Code string `json:"code"`
+		} `json:"permissions"`
+	}
+	c.ok("GET", "/api/v1/admin/roles", nil, adm, 200, &roleList)
+	assert.True(t, roleList.CanManage)
+	require.Len(t, roleList.Roles, 2, "peran bawaan RS: dokter dan admin (superadmin bukan peran RS)")
+	assert.Equal(t, "dokter", roleList.Roles[0].Code)
+	assert.True(t, roleList.Roles[0].IsSystem)
+	assert.Len(t, roleList.Permissions, 12, "katalog izin rumah sakit")
+	var perawatRole struct {
+		Code        string   `json:"code"`
+		Permissions []string `json:"permissions"`
+	}
+	c.ok("POST", "/api/v1/admin/roles", map[string]any{"label": "Perawat", "description": "merekam, tidak menyetujui",
+		"permissions": []string{"queue:view", "session:record", "session:read"}}, adm, 201, &perawatRole)
+	require.NotEmpty(t, perawatRole.Code)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "perawat", "permissions": []string{"queue:view"}}, adm)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "ROLE_LABEL_TAKEN", e.Error.Code)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "Ngawur", "permissions": []string{"hospital:manage"}}, adm)
+	assert.Equal(t, 403, code, "izin platform: admin RS tidak memegangnya")
+	assert.Equal(t, "ROLE_ESCALATION", e.Error.Code)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "Ngawur", "permissions": []string{"tidak:ada"}}, adm)
+	assert.Equal(t, 403, code, "izin tak dikenal diperlakukan sebagai izin administratif yang tidak dipegang")
+	code, e = c.do("PUT", "/api/v1/admin/roles/dokter", map[string]any{"label": "Dokter Baru"}, adm)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "ROLE_SYSTEM_LOCKED", e.Error.Code)
+	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "X", "permissions": []string{"queue:view"}}, dr)
+	assert.Equal(t, 403, code, "dokter tidak memegang role:manage")
+
+	// Pengguna dengan peran buatan: hanya izin peran itu yang berlaku.
+	login := func(email, temp, final string) map[string]string {
+		c.ok("POST", "/api/v1/auth/login", map[string]any{"username": email, "password": temp}, nil, 200, &tok)
+		c.ok("POST", "/api/v1/me/password", map[string]any{"current_password": temp, "new_password": final}, bearer(tok.AccessToken), 200, nil)
+		c.ok("POST", "/api/v1/auth/login", map[string]any{"username": email, "password": final}, nil, 200, &tok)
+		return bearer(tok.AccessToken)
+	}
+	var ners struct {
+		ID                uuid.UUID `json:"id"`
+		TemporaryPassword string    `json:"temporary_password"`
+	}
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "Ners Ani", "email": "ani@rs-uji.example", "simrs_user_id": "N-1", "role": perawatRole.Code}, adm, 201, &ners)
+	nurse := login("ani@rs-uji.example", ners.TemporaryPassword, "PerawatBaru-2026")
+	c.ok("GET", "/api/v1/me", nil, nurse, 200, &mePerm)
+	assert.Equal(t, perawatRole.Code, mePerm.Role)
+	assert.ElementsMatch(t, []string{"queue:view", "session:record", "session:read"}, mePerm.Permissions)
+	c.ok("GET", "/api/v1/queue", nil, nurse, 200, nil)
+	c.ok("GET", "/api/v1/sessions", nil, nurse, 200, nil)
+	missing := "/api/v1/sessions/" + uuid.NewString()
+	code, e = c.do("POST", missing+"/approve", nil, nurse)
+	assert.Equal(t, 403, code, "perawat tidak boleh menyetujui SOAP")
+	assert.Equal(t, "FORBIDDEN", e.Error.Code)
+	code, _ = c.do("PUT", missing+"/soap", map[string]any{}, nurse)
+	assert.Equal(t, 403, code)
+	code, _ = c.do("GET", "/api/v1/admin/users", nil, nurse)
+	assert.Equal(t, 403, code)
+	// Mengubah izin peran langsung berlaku untuk penggunanya (token yang sama, tanpa login ulang).
+	c.ok("PUT", "/api/v1/admin/roles/"+perawatRole.Code, map[string]any{"permissions": []string{"queue:view", "session:record", "session:read", "soap:approve"}}, adm, 200, nil)
+	code, _ = c.do("POST", missing+"/approve", nil, nurse)
+	assert.NotEqual(t, 403, code, "izin sudah ada: tidak lagi ditolak karena hak akses (sesinya sendiri memang tidak ada)")
+	code, e = c.do("DELETE", "/api/v1/admin/roles/"+perawatRole.Code, nil, adm)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "ROLE_IN_USE", e.Error.Code)
+	c.ok("GET", "/api/v1/admin/roles", nil, adm, 200, &roleList)
+	require.Len(t, roleList.Roles, 3)
+	assert.Equal(t, 1, roleList.Roles[2].Users)
+
+	// Eskalasi: pengelola pengguna tanpa izin administratif lain tidak bisa mengangkat orang menjadi admin.
+	var hrRole struct {
+		Code string `json:"code"`
+	}
+	c.ok("POST", "/api/v1/admin/roles", map[string]any{"label": "Kepegawaian", "permissions": []string{"user:manage"}}, adm, 201, &hrRole)
+	var hrUser struct {
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "Bu HR", "email": "hr@rs-uji.example", "role": hrRole.Code}, adm, 201, &hrUser)
+	hr := login("hr@rs-uji.example", hrUser.TemporaryPassword, "Kepegawaian-2026")
+	code, e = c.do("POST", "/api/v1/admin/users", map[string]any{"display_name": "Admin Gelap", "email": "gelap@rs-uji.example", "role": "admin"}, hr)
+	assert.Equal(t, 403, code)
+	assert.Equal(t, "ROLE_ESCALATION", e.Error.Code)
+	code, e = c.do("PUT", "/api/v1/admin/users/"+ners.ID.String(), map[string]any{"role": "admin"}, hr)
+	assert.Equal(t, 403, code)
+	assert.Equal(t, "ROLE_ESCALATION", e.Error.Code)
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Baru", "email": "baru@rs-uji.example", "simrs_user_id": "D-5", "role": "dokter"}, hr, 201, nil)
+	c.ok("GET", "/api/v1/admin/roles", nil, hr, 200, &roleList)
+	assert.False(t, roleList.CanManage, "boleh melihat daftar peran untuk memilih, tidak boleh mengubahnya")
+	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "Y", "permissions": []string{"queue:view"}}, hr)
+	assert.Equal(t, 403, code)
+	code, _ = c.do("GET", "/api/v1/admin/audit", nil, hr)
+	assert.Equal(t, 403, code, "tanpa audit:read")
+	// Superadmin boleh memasang peran RS apa pun lewat pintu platform.
+	c.ok("PUT", "/api/v1/platform/hospitals/"+hosp.ID.String()+"/users/"+ners.ID.String(), map[string]any{"role": "dokter"}, sa, 200, nil)
+	c.ok("DELETE", "/api/v1/admin/roles/"+perawatRole.Code, nil, adm, 200, nil)
+	code, _ = c.do("DELETE", "/api/v1/admin/roles/"+perawatRole.Code, nil, adm)
+	assert.Equal(t, 404, code)
+
+	// Penjaga database: client tidak boleh kehilangan pengelola pengguna aktif terakhirnya, lewat jalur apa pun.
+	_, err = pool.Exec(ctx, `UPDATE account.users SET active = false WHERE client_id = $1`, platformID)
+	require.Error(t, err)
+	assert.True(t, database.IsCheckViolation(err, "users_last_manager"), err.Error())
+	_, err = pool.Exec(ctx, `DELETE FROM account.role_permission WHERE role_code = 'superadmin' AND permission_code = 'user:manage'`)
+	require.Error(t, err, "mencabut user:manage dari peran yang dipakai pengelola terakhir")
+	assert.True(t, database.IsCheckViolation(err, "users_last_manager"), err.Error())
+	_, err = pool.Exec(ctx, `INSERT INTO account.role_permission (role_code, permission_code) VALUES ('dokter', 'hospital:manage')`)
+	require.Error(t, err, "izin platform tidak boleh masuk peran rumah sakit")
+	_, err = pool.Exec(ctx, `UPDATE account.users SET role = $2 WHERE client_id = $1`, platformID, hrRole.Code)
+	require.Error(t, err, "peran buatan RS tidak boleh dipakai di client lain")
+
 	// --- kunci akun setelah gagal login berturut-turut (LOGIN_MAX_FAILURES=3), dibuka dengan reset oleh admin ---
 	var doc2 struct {
 		ID                uuid.UUID `json:"id"`
@@ -904,7 +1042,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	for _, a := range []string{"auth.login", "auth.login_failed", "auth.account_locked", "auth.logout", "admin.password_reset", "user.password_changed",
 		"user.password_reset_requested", "admin.password_reset_rejected", "admin.user_unlocked", "visit.entry_created", "visit.synced",
-		"visit.list_viewed", "visit.purged"} {
+		"visit.list_viewed", "visit.purged", "admin.role_created", "admin.role_updated", "admin.role_deleted"} {
 		assert.True(t, seen[a], "audit memuat %s", a)
 	}
 

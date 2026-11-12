@@ -141,7 +141,8 @@ func setup(t *testing.T, allow bool) *fixture {
 	mins := 30
 	client := identity.Client{ID: uuid.New(), Name: "rs-uji", Adapter: "mock", Active: true, RateLimit: 60, SessionMinutes: &mins, AllowedOrigins: []string{"http://rs.example"}}
 	doctor := identity.Account{ID: uuid.New(), ClientID: client.ID, Username: "budi", Email: "budi@rs.example", NIP: "123", SimrsUserID: "D-1",
-		DisplayName: "dr. Budi", Role: "dokter", PasswordHash: hash, Active: true}
+		DisplayName: "dr. Budi", Role: "dokter", PasswordHash: hash, Active: true,
+		Permissions: []string{middleware.PermQueueView, middleware.PermSessionRecord, middleware.PermSessionRead, middleware.PermSOAPEdit}}
 	tokens, _ := token.NewManager("0123456789abcdef0123456789abcdef", "test")
 	keys, _ := apikey.New("pepper-0123456789abcdef")
 	raw, _, h, _ := keys.Generate()
@@ -217,6 +218,7 @@ func TestAuthenticateAPIKey(t *testing.T) {
 	assert.Equal(t, f.client.ID, p.ClientID)
 	assert.Equal(t, "mock", p.Adapter)
 	assert.Equal(t, 60, p.RateLimit, "kunci API: batas RS")
+	assert.Equal(t, middleware.APIKeyPermissions, p.Permissions, "kunci API: izin integrasi tetap")
 	assert.Equal(t, uuid.Nil, p.UserID)
 	assert.Equal(t, 1, f.clients.touched)
 
@@ -234,6 +236,8 @@ func TestAuthenticateTokenAndWidgetScope(t *testing.T) {
 	assert.False(t, p.IsScoped())
 	assert.Equal(t, "dokter", p.Role)
 	assert.Equal(t, 300, p.RateLimit, "pengguna login: batas per orang, bukan batas RS")
+	assert.True(t, p.Can(middleware.PermQueueView) && p.Can(middleware.PermSOAPEdit), "izin dari peran akun")
+	assert.False(t, p.Can(middleware.PermSOAPApprove))
 	assert.Equal(t, "D-1", p.SimrsUserID)
 	assert.Equal(t, []string{"http://rs.example"}, p.AllowedOrigins)
 
@@ -244,6 +248,8 @@ func TestAuthenticateTokenAndWidgetScope(t *testing.T) {
 	p, err = f.svc.Authenticate(context.Background(), middleware.Credentials{BearerToken: tok})
 	require.NoError(t, err)
 	assert.Equal(t, sid, p.SessionScope)
+	assert.Equal(t, []string{middleware.PermSessionRecord, middleware.PermSessionRead, middleware.PermSOAPEdit}, p.Permissions,
+		"token widget: irisan izin pemilik dengan izin widget (tanpa queue:view, tanpa izin yang tidak ia miliki)")
 }
 
 func TestAuthenticateRejectsInactiveUserOrClient(t *testing.T) {
@@ -395,6 +401,7 @@ func TestMustChangePasswordFlag(t *testing.T) {
 func TestSuperadminIsNotRateLimited(t *testing.T) {
 	f := setup(t, true)
 	f.users.accounts[0].Role = middleware.RoleSuperadmin
+	f.users.accounts[0].Permissions = []string{middleware.PermHospitalManage, middleware.PermSystemRead}
 	res, err := f.svc.Login(context.Background(), LoginRequest{Username: "budi", Password: "rahasia-dokter"}, "ip")
 	require.NoError(t, err)
 	p, err := f.svc.Authenticate(context.Background(), middleware.Credentials{BearerToken: res.AccessToken})

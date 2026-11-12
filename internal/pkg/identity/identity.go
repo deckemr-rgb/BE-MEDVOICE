@@ -65,6 +65,8 @@ type Account struct {
 	FailedLogins       int
 	// LockedUntil: akun terkunci sampai waktu ini karena gagal login berulang; nil = tidak terkunci.
 	LockedUntil *time.Time
+	// Permissions: izin dari peran akun. Hanya diisi saat memverifikasi token (AccountForToken).
+	Permissions []string
 }
 
 // LockedAt melaporkan apakah akun masih terkunci pada waktu now.

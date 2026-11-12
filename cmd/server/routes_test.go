@@ -35,7 +35,7 @@ func TestForbiddenMatrix(t *testing.T) {
 	admin := testutil.UserPrincipal(middleware.RoleAdmin)
 	superadmin := testutil.UserPrincipal(middleware.RoleSuperadmin)
 	widget := testutil.UserPrincipal(middleware.RoleAdmin)
-	widget.SessionScope = doctor.UserID
+	widget.SessionScope, widget.Permissions = doctor.UserID, middleware.WidgetPermissions
 	apiKey := testutil.APIKeyPrincipal()
 
 	cases := []struct {
@@ -59,6 +59,12 @@ func TestForbiddenMatrix(t *testing.T) {
 		{"superadmin ke audit sesi", superadmin, http.MethodGet, "/api/v1/sessions/" + doctor.UserID.String() + "/audit"},
 		{"superadmin ke pencarian kode", superadmin, http.MethodGet, "/api/v1/terminology/ICD10/search"},
 		{"admin ke sinkronisasi (hanya kunci API)", admin, http.MethodPost, "/api/v1/visits/sync"},
+		{"dokter ke daftar peran", doctor, http.MethodGet, "/api/v1/admin/roles"},
+		{"superadmin membuat peran RS", superadmin, http.MethodPost, "/api/v1/admin/roles"},
+		{"superadmin ke integrasi", superadmin, http.MethodGet, "/api/v1/admin/integration"},
+		{"superadmin ke pengaturan RS", superadmin, http.MethodGet, "/api/v1/admin/settings"},
+		{"admin ke status sistem", admin, http.MethodGet, "/api/v1/platform/system"},
+		{"kunci API menyetujui SOAP", apiKey, http.MethodPost, "/api/v1/sessions/" + doctor.UserID.String() + "/approve"},
 		{"admin ke platform", admin, http.MethodGet, "/api/v1/platform/hospitals"},
 		{"admin ke sistem", admin, http.MethodGet, "/api/v1/platform/system"},
 		{"admin ke pengguna RS lain", admin, http.MethodGet, "/api/v1/platform/hospitals/" + doctor.ClientID.String() + "/users"},

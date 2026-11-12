@@ -108,6 +108,9 @@ func (h *Handler) Create(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	if !h.grantable(c, cid, req.Role) { // tidak boleh memberi peran dengan izin administratif di atas miliknya
+		return
+	}
 	p, _ := middleware.PrincipalFrom(c)
 	out, err := h.svc.Create(c.Request.Context(), actorOf(p), cid, req)
 	if err != nil {
@@ -142,6 +145,9 @@ func (h *Handler) Update(c *gin.Context) {
 	}
 	var req UpdateRequest
 	if !bindJSON(c, &req) {
+		return
+	}
+	if req.Role != nil && !h.grantable(c, cid, *req.Role) {
 		return
 	}
 	p, _ := middleware.PrincipalFrom(c)
@@ -199,7 +205,7 @@ func (h *Handler) ResetPassword(c *gin.Context) {
 //	@Router		/api/v1/me [get]
 func (h *Handler) Me(c *gin.Context) {
 	p, _ := middleware.PrincipalFrom(c)
-	out, err := h.svc.Me(c.Request.Context(), p.UserID, p.IsScoped())
+	out, err := h.svc.Me(c.Request.Context(), p.UserID, p.IsScoped(), p.Permissions)
 	if err != nil {
 		response.Error(c, err)
 		return

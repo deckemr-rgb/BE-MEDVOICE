@@ -22,12 +22,42 @@ const (
 	KindUser   = "user"
 )
 
-// Peran pengguna. Daftar resminya ada di tabel account.role; konstanta ini dipakai untuk pemeriksaan hak akses di kode.
+// Peran sistem (bawaan). Hak akses TIDAK diperiksa lewat peran, melainkan lewat izin (RequirePermission): peran hanyalah
+// kumpulan izin di tabel account.role_permission, dan rumah sakit boleh membuat peran sendiri.
 const (
 	RoleDoctor     = "dokter"
 	RoleAdmin      = "admin"
 	RoleSuperadmin = "superadmin"
 )
+
+// Izin. Daftar resminya (label, cakupan) ada di tabel account.permission; kodenya adalah kontrak dengan frontend.
+const (
+	PermQueueView         = "queue:view"
+	PermSessionRecord     = "session:record"
+	PermSessionRead       = "session:read"
+	PermSOAPEdit          = "soap:edit"
+	PermSOAPApprove       = "soap:approve"
+	PermSOAPSubmit        = "soap:submit"
+	PermVisitManage       = "visit:manage"
+	PermUserManage        = "user:manage"
+	PermRoleManage        = "role:manage"
+	PermIntegrationManage = "integration:manage"
+	PermSettingsManage    = "settings:manage"
+	PermAuditRead         = "audit:read"
+	PermHospitalManage    = "hospital:manage"
+	PermSystemRead        = "system:read"
+)
+
+// ClinicalPermissions: izin kerja klinis sehari-hari. Siapa pun yang boleh mengelola pengguna/peran boleh memberikannya;
+// izin di luar daftar ini (administratif) hanya boleh diberikan oleh orang yang memegangnya sendiri (lihat CanGrant).
+var ClinicalPermissions = []string{PermQueueView, PermSessionRecord, PermSessionRead, PermSOAPEdit, PermSOAPApprove, PermSOAPSubmit}
+
+// APIKeyPermissions: yang boleh dilakukan server RS lewat kunci API (integrasi SIMRS): membuat dan mengunggah sesi,
+// membaca statusnya, dan mengirim SOAP final. Review dan persetujuan SOAP tetap hanya oleh pengguna.
+var APIKeyPermissions = []string{PermSessionRecord, PermSessionRead, PermSOAPSubmit}
+
+// WidgetPermissions: batas atas izin token widget (satu sesi). Izin efektifnya adalah irisan dengan izin pemilik token.
+var WidgetPermissions = []string{PermSessionRecord, PermSessionRead, PermSOAPEdit, PermSOAPApprove, PermSOAPSubmit}
 
 // Principal adalah identitas pemanggil pada sebuah request: RS (client) yang menjadi konteks data, dan
 // pengguna bila login lewat token. Token widget (SessionScope) hanya berlaku untuk satu sesi konsultasi.
@@ -54,6 +84,8 @@ type Principal struct {
 	TokenExpiresAt time.Time
 	// MustChangePassword: masih memakai kata sandi sementara; hanya profil, ganti kata sandi, dan logout yang boleh.
 	MustChangePassword bool
+	// Permissions: izin efektif request ini (dari peran pengguna, set tetap kunci API, atau irisan untuk token widget).
+	Permissions []string
 }
 
 func (p Principal) IsUser() bool   { return p.Kind == KindUser }
@@ -61,6 +93,24 @@ func (p Principal) IsAPIKey() bool { return p.Kind == KindAPIKey }
 func (p Principal) IsScoped() bool { return p.SessionScope != uuid.Nil }
 func (p Principal) HasRole(roles ...string) bool {
 	return p.IsUser() && slices.Contains(roles, p.Role)
+}
+
+// Can melaporkan apakah pemanggil memegang izin perm.
+func (p Principal) Can(perm string) bool { return slices.Contains(p.Permissions, perm) }
+
+// CanGrant melaporkan apakah pemanggil boleh memberikan seluruh izin perms kepada orang/peran lain: izin klinis selalu
+// boleh, izin administratif hanya bila ia memegangnya sendiri. Pengelola platform (hospital:manage) boleh memberikan
+// izin rumah sakit apa pun. Mencegah seseorang menaikkan hak akses di atas miliknya.
+func (p Principal) CanGrant(perms []string) bool {
+	if p.Can(PermHospitalManage) {
+		return true
+	}
+	for _, perm := range perms {
+		if !slices.Contains(ClinicalPermissions, perm) && !p.Can(perm) {
+			return false
+		}
+	}
+	return true
 }
 
 // RateLimitKey: integrasi (kunci API) dihitung per RS, pengguna login dihitung per orang.
@@ -154,29 +204,20 @@ func RequireAPIKey() gin.HandlerFunc {
 	}
 }
 
-// RequireRole: pengguna login penuh (bukan token widget) dengan salah satu peran yang disebut.
-func RequireRole(roles ...string) gin.HandlerFunc {
+// RequirePermission: pemanggil harus memegang SEMUA izin yang disebut. Berlaku untuk pengguna maupun kunci API (yang
+// izinnya tetap, lihat APIKeyPermissions); token widget hanya membawa izin klinis untuk satu sesinya.
+func RequirePermission(perms ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		p, ok := PrincipalFrom(c)
-		if !ok || !p.IsUser() {
-			abort(c, http.StatusForbidden, "USER_LOGIN_REQUIRED", "endpoint ini membutuhkan login pengguna")
-			return
-		}
-		if p.IsScoped() || !p.HasRole(roles...) {
+		if !ok {
 			abort(c, http.StatusForbidden, "FORBIDDEN", "anda tidak memiliki izin untuk aksi ini")
 			return
 		}
-		c.Next()
-	}
-}
-
-// RequireClinical menolak superadmin pada rute data klinis (sesi, antrean, transkrip, SOAP): pengelola platform tidak
-// punya akses data pasien. Kunci API dan pengguna RS (dokter, admin RS) lolos.
-func RequireClinical() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if p, ok := PrincipalFrom(c); ok && p.HasRole(RoleSuperadmin) {
-			abort(c, http.StatusForbidden, "CLINICAL_ROLE_REQUIRED", "peran ini tidak punya akses data klinis")
-			return
+		for _, perm := range perms {
+			if !p.Can(perm) {
+				abort(c, http.StatusForbidden, "FORBIDDEN", "anda tidak memiliki izin untuk aksi ini")
+				return
+			}
 		}
 		c.Next()
 	}

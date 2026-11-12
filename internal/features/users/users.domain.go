@@ -6,6 +6,7 @@ package users
 import (
 	"context"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +30,16 @@ type Role struct {
 	Scope       string `json:"scope" enums:"hospital,platform"`
 	Rank        int    `json:"rank"`
 	Description string `json:"description"`
+	// IsSystem: peran bawaan (dokter, admin, superadmin); tidak bisa diubah atau dihapus.
+	IsSystem bool `json:"is_system"`
+	// Permissions: izin yang dimiliki peran ini.
+	Permissions []string `json:"permissions"`
+	// Users: jumlah pengguna client ini yang memakai peran tersebut.
+	Users int `json:"users"`
 }
+
+// Can melaporkan apakah peran ini memegang izin perm.
+func (r Role) Can(perm string) bool { return slices.Contains(r.Permissions, perm) }
 
 // Me adalah profil pengguna beserta konteks RS-nya (halaman profil).
 type Me struct {
@@ -64,12 +74,19 @@ type Repository interface {
 	ListResetRequests(ctx context.Context, clientID uuid.UUID, status string) ([]ResetEntry, error)
 	DecideResetRequest(ctx context.Context, clientID, id uuid.UUID, d ResetDecision, record func(db database.DBTX, q ResetEntry) error) (ResetEntry, error)
 	ClosePendingReset(ctx context.Context, userID, by uuid.UUID, now time.Time) error
-	// CountActive menghitung pengguna aktif berperan role di RS, tanpa exclude.
-	CountActive(ctx context.Context, clientID uuid.UUID, role string, exclude uuid.UUID) (int, error)
-	// RolesFor: peran yang sah untuk client ini menurut cakupannya, urut dari terendah. db boleh transaksi pemanggil
-	// (RS yang baru dibuat belum terlihat di luar transaksinya); nil = pool.
+	// CountActiveManagers menghitung pengguna aktif client ini yang perannya memegang user:manage, tanpa exclude.
+	CountActiveManagers(ctx context.Context, clientID, exclude uuid.UUID) (int, error)
+	// RolesFor: peran yang sah untuk client ini (peran sistem sesuai cakupannya, urut dari terendah, lalu peran buatan
+	// RS itu), lengkap dengan izinnya. db boleh transaksi pemanggil (RS yang baru dibuat belum terlihat di luar
+	// transaksinya); nil = pool.
 	RolesFor(ctx context.Context, db database.DBTX, clientID uuid.UUID) ([]Role, error)
 	RoleCatalog(ctx context.Context) ([]Role, error)
+	// Peran & izin (lihat users.roles.go). record dipanggil pada transaksi yang sama untuk audit.
+	GetRole(ctx context.Context, clientID uuid.UUID, code string) (Role, error)
+	HospitalPermissions(ctx context.Context) ([]Permission, error)
+	CreateRole(ctx context.Context, clientID uuid.UUID, role Role, record func(db database.DBTX) error) error
+	UpdateRole(ctx context.Context, clientID uuid.UUID, role Role, setPerms bool, record func(db database.DBTX) error) error
+	DeleteRole(ctx context.Context, clientID uuid.UUID, code string, record func(db database.DBTX) error) error
 	Me(ctx context.Context, id uuid.UUID) (Me, error)
 	// HospitalExists: RS (bukan client platform) dengan id ini ada.
 	HospitalExists(ctx context.Context, id uuid.UUID) (bool, error)
@@ -96,7 +113,14 @@ type Service interface {
 	ListResetRequests(ctx context.Context, clientID uuid.UUID, status string) (ResetRequestListResponse, error)
 	ApproveResetRequest(ctx context.Context, by auditlog.Actor, clientID, requestID uuid.UUID) (ResetResponse, error)
 	RejectResetRequest(ctx context.Context, by auditlog.Actor, clientID, requestID uuid.UUID, req RejectResetRequest) error
-	Me(ctx context.Context, userID uuid.UUID, scoped bool) (MeResponse, error)
+	// Peran & izin.
+	ListRoles(ctx context.Context, clientID uuid.UUID) ([]Role, []Permission, error)
+	RolePermissions(ctx context.Context, clientID uuid.UUID, code string) ([]string, error)
+	CreateRole(ctx context.Context, by auditlog.Actor, clientID uuid.UUID, req RoleRequest) (Role, error)
+	UpdateRole(ctx context.Context, by auditlog.Actor, clientID uuid.UUID, code string, req RolePatch) (Role, error)
+	DeleteRole(ctx context.Context, by auditlog.Actor, clientID uuid.UUID, code string) error
+	// Me: profil + izin efektif request ini (dari principal: sudah memperhitungkan token widget).
+	Me(ctx context.Context, userID uuid.UUID, scoped bool, permissions []string) (MeResponse, error)
 	ChangePassword(ctx context.Context, by auditlog.Actor, userID uuid.UUID, req ChangePasswordRequest) error
 	EnsureHospital(ctx context.Context, id uuid.UUID) error
 	RoleCatalog(ctx context.Context) ([]Role, error)
@@ -126,7 +150,7 @@ var (
 	ErrUsernameTaken     = apperror.Conflict("USER_USERNAME_TAKEN", "nama pengguna sudah dipakai di rumah sakit ini")
 	ErrSimrsIDTaken      = apperror.Conflict("USER_SIMRS_ID_TAKEN", "ID SIMRS sudah dipakai di rumah sakit ini")
 	ErrCannotModifySelf  = apperror.Conflict("USER_CANNOT_MODIFY_SELF", "tidak dapat menonaktifkan atau mengubah peran akun sendiri")
-	ErrLastAdmin         = apperror.Conflict("USER_LAST_ADMIN", "harus tersisa minimal satu pengelola aktif")
+	ErrLastAdmin         = apperror.Conflict("USER_LAST_ADMIN", "harus tersisa minimal satu pengelola pengguna aktif")
 	ErrUseProfile        = apperror.Conflict("USER_USE_PROFILE", "kata sandi sendiri diganti lewat halaman profil")
 	ErrScopedToken       = apperror.Forbidden("USER_LOGIN_REQUIRED", "token widget tidak dapat mengganti kata sandi")
 	ErrRateLimited       = apperror.TooManyRequests("RATE_LIMITED", "terlalu banyak percobaan, coba lagi nanti")
