@@ -76,7 +76,18 @@ Tanpa `make` (PowerShell): `docker compose up -d --wait postgres`, lalu muat `.e
 |------------------------------|-------------------|-------------|
 | superadmin@medvoice.example  | `SuperAdmin-2026` | superadmin  |
 | admin@rs-saya.example        | `AdminRS-2026`    | admin RS    |
-| budi@rs-saya.example         | `Dokter-2026`     | dokter      |
+| budi@, sari@, fajar@rs-saya.example | `Dokter-2026` | dokter      |
+| rina@, agus@rs-saya.example  | `StafRS-2026`     | perawat (antrean, rekam, edit SOAP; tanpa setujui/kirim) |
+| dimas@rs-saya.example        | `StafRS-2026`     | pendaftaran (`visit:manage`) |
+| yoga@rs-saya.example         | `StafRS-2026`     | admin_it (integrasi, pengaturan, log audit) |
+| lina@rs-saya.example         | `StafRS-2026`     | auditor (`audit:read`) |
+| tari@rs-saya.example         | `StafRS-2026`     | kepegawaian (`user:manage`) |
+
+Role buatan di atas dibuat seeder di setiap rumah sakit contoh: `rs-saya`, `rs-medika-jakarta`, `rs-harapan-bandung`,
+`rs-sehat-surabaya`, `rs-bunda-yogyakarta`, `rs-mitra-medan`, `klinik-pratama-makassar`. Selain `rs-saya`, tiap RS punya satu
+admin (`admin@<nama>.example`, mis. `admin@sehat-surabaya.example`), satu atau dua dokter, dan beberapa staf; kata sandinya
+sama per role. Daftar lengkap ada di `cmd/seed/main.go`.
+Mengulang dari nol (dev): hapus database lalu `make up` dan `docker compose --profile seed run --rm seed`.
 
 Tanpa seed: `go run ./cmd/admin create-superadmin "Nama" -email x@y.id` (kata sandi dari env `ADMIN_PASSWORD` atau
 dibuat acak dan ditampilkan sekali), lalu buat RS lewat `POST /api/v1/platform/hospitals`.
@@ -162,8 +173,8 @@ tersedia tetapi belum terdaftar karena butuh `RefsResolver` dari SIMRS (ID Patie
   dicatat sebagai `visit.list_viewed` (tanggal dan jumlah saja), paling sering sekali per 5 menit per pengguna dan tanggal.
 - **Retensi data kunjungan**: `visit.entry` (identitas pasien) yang tanggalnya lebih tua dari masa simpan RS (atau
   `TRANSCRIPT_RETENTION_DAYS`) dihapus berkala oleh worker bersama transkrip; audit `visit.purged` mencatat jumlahnya.
-- **Superadmin tanpa data klinis**: peran superadmin tidak memegang izin klinis, jadi rute sesi, antrean, review, dan pencarian kode menjawab 403 `FORBIDDEN`
-  (lihat RBAC di bawah).
+- **Superadmin dan data klinis**: tanpa konteks rumah sakit, superadmin hanya memegang izin platform, jadi rute sesi,
+  antrean, review, dan pencarian kode menjawab 403 `FORBIDDEN`; di dalam sebuah RS ia memegang semua izin RS itu (lihat RBAC di bawah).
 
 ## 8. Hak akses (RBAC berbasis izin)
 
@@ -178,6 +189,9 @@ Rute memeriksa **izin** (`middleware.RequirePermission("soap:approve")`), bukan 
 
 - **Peran bawaan** (`dokter`, `admin`, `superadmin`) terkunci. **Peran buatan RS** dikelola lewat `/admin/roles` (izin
   `role:manage`): mis. perawat yang boleh merekam tetapi tidak menyetujui, atau auditor yang hanya membaca log audit.
+  Role dibuat dengan `name` (kode: huruf kecil, angka, garis bawah; unik per RS; tidak bisa diubah), `label`, dan
+  `description`; `permissions` boleh kosong saat dibuat lalu diatur lewat `PUT /admin/roles/{code}` (pola SIMRS:
+  buat role dulu, centang izinnya kemudian).
 - **Tanpa eskalasi**: izin administratif hanya bisa diberikan (ke peran atau lewat pemasangan peran) oleh orang yang
   memegangnya sendiri; izin klinis bebas diberikan (`Principal.CanGrant`, 403 `ROLE_ESCALATION`).
 - **Kunci API** memegang set tetap `session:record`, `session:read`, `soap:submit`; **token widget** memegang irisan izin

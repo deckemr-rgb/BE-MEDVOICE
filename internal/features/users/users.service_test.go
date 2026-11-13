@@ -34,10 +34,10 @@ func newFakeRepo() *fakeRepo {
 
 func (f *fakeRepo) RolesFor(_ context.Context, _ database.DBTX, clientID uuid.UUID) ([]Role, error) {
 	if clientID == f.platform {
-		return []Role{{Code: "superadmin", Label: "Superadmin", Rank: 3, IsSystem: true, Permissions: []string{"hospital:manage", "user:manage"}}}, nil
+		return []Role{{Code: "superadmin", Name: "superadmin", Label: "Superadmin", Rank: 3, IsSystem: true, Permissions: []string{"hospital:manage", "user:manage"}}}, nil
 	}
-	out := []Role{{Code: "dokter", Label: "Dokter", Rank: 1, IsSystem: true, Permissions: []string{"queue:view", "session:record", "soap:approve"}},
-		{Code: "admin", Label: "Admin RS", Rank: 2, IsSystem: true, Permissions: []string{"queue:view", "session:record", "soap:approve", "user:manage", "role:manage", "audit:read"}}}
+	out := []Role{{Code: "dokter", Name: "dokter", Label: "Dokter", Rank: 1, IsSystem: true, Permissions: []string{"queue:view", "session:record", "soap:approve"}},
+		{Code: "admin", Name: "admin", Label: "Admin RS", Rank: 2, IsSystem: true, Permissions: []string{"queue:view", "session:record", "soap:approve", "user:manage", "role:manage", "audit:read"}}}
 	for _, r := range f.roles {
 		if r.client == clientID {
 			out = append(out, r.Role)

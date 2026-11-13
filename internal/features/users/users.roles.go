@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -28,7 +29,8 @@ var (
 	ErrRoleLabelInvalid  = apperror.Invalid("ROLE_LABEL_INVALID", "nama peran wajib diisi (maksimal 60 karakter)")
 	ErrRoleDescInvalid   = apperror.Invalid("ROLE_DESCRIPTION_INVALID", "keterangan peran maksimal 300 karakter")
 	ErrPermissionInvalid = apperror.Invalid("ROLE_PERMISSION_INVALID", "izin tidak dikenal atau tidak berlaku untuk rumah sakit")
-	ErrPermissionEmpty   = apperror.Invalid("ROLE_PERMISSION_REQUIRED", "pilih minimal satu izin")
+	ErrRoleNameInvalid   = apperror.Invalid("ROLE_NAME_INVALID", "kode role: huruf kecil, angka, atau garis bawah, diawali huruf (2-40 karakter)")
+	ErrRoleNameTaken     = apperror.Conflict("ROLE_NAME_TAKEN", "kode role sudah dipakai di rumah sakit ini")
 	ErrRoleEscalation    = apperror.Forbidden("ROLE_ESCALATION", "anda tidak dapat memberikan izin administratif yang tidak anda miliki")
 )
 
@@ -40,10 +42,15 @@ type Permission struct {
 	Description string `json:"description"`
 }
 
+// RoleRequest: role baru. Seperti di SIMRS, role biasanya dibuat tanpa izin lalu izinnya diatur setelah tersimpan.
 type RoleRequest struct {
-	Label       string   `json:"label" binding:"required,max=60" example:"Perawat"`
-	Description string   `json:"description" binding:"max=300"`
-	Permissions []string `json:"permissions" binding:"required" example:"queue:view,session:record"`
+	// Name: kode role (huruf kecil, angka, garis bawah; diawali huruf). Tidak bisa diubah setelah dibuat.
+	Name string `json:"name" binding:"required,max=40" example:"perawat_igd"`
+	// Label: nama tampilan; kosong = memakai kode role.
+	Label       string `json:"label" binding:"max=60" example:"Perawat IGD"`
+	Description string `json:"description" binding:"max=300"`
+	// Permissions opsional; kosong = role tanpa izin (diatur kemudian lewat PUT).
+	Permissions []string `json:"permissions" example:"queue:view,session:record"`
 }
 
 // RolePatch: hanya field yang dikirim yang berubah. permissions menggantikan seluruh daftar izin peran.
@@ -102,7 +109,9 @@ func (s *service) RolePermissions(ctx context.Context, clientID uuid.UUID, code 
 	return nil, ErrRoleInvalid
 }
 
-// checkPermissions menormalkan daftar izin: dikenal, ber-scope hospital, tanpa duplikat, tidak kosong.
+var roleNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,39}$`)
+
+// checkPermissions menormalkan daftar izin: dikenal, ber-scope hospital, tanpa duplikat. Boleh kosong (role tanpa izin).
 func (s *service) checkPermissions(ctx context.Context, in []string) ([]string, error) {
 	catalog, err := s.repo.HospitalPermissions(ctx)
 	if err != nil {
@@ -122,9 +131,6 @@ func (s *service) checkPermissions(ctx context.Context, in []string) ([]string, 
 			out = append(out, p)
 		}
 	}
-	if len(out) == 0 {
-		return nil, ErrPermissionEmpty
-	}
 	slices.Sort(out)
 	return out, nil
 }
@@ -140,15 +146,31 @@ func checkRoleText(label, desc string) error {
 }
 
 func (s *service) CreateRole(ctx context.Context, by auditlog.Actor, clientID uuid.UUID, req RoleRequest) (Role, error) {
-	label, desc := norm(req.Label), norm(req.Description)
+	name, label, desc := strings.ToLower(norm(req.Name)), norm(req.Label), norm(req.Description)
+	if !roleNameRe.MatchString(name) {
+		return Role{}, ErrRoleNameInvalid
+	}
+	if label == "" {
+		label = name // seperti di SIMRS: nama tampilan kosong memakai kode role
+	}
 	if err := checkRoleText(label, desc); err != nil {
 		return Role{}, err
+	}
+	// Kode peran bawaan (dokter, admin, superadmin) tidak boleh dipakai ulang: membingungkan saat memilih peran.
+	existing, err := s.repo.RolesFor(ctx, nil, clientID)
+	if err != nil {
+		return Role{}, err
+	}
+	for _, r := range existing {
+		if r.Name == name {
+			return Role{}, ErrRoleNameTaken
+		}
 	}
 	perms, err := s.checkPermissions(ctx, req.Permissions)
 	if err != nil {
 		return Role{}, err
 	}
-	r := Role{Code: "r-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:10], Label: label, Scope: "hospital", Description: desc, Permissions: perms}
+	r := Role{Code: "r-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:10], Name: name, Label: label, Scope: "hospital", Description: desc, Permissions: perms}
 	e := by.Entry("admin.role_created")
 	e.ClientID, e.Entity, e.EntityID, e.After = clientID, "role", r.Code, map[string]any{"permissions": perms}
 	if err := s.repo.CreateRole(ctx, clientID, r, s.recorder(ctx, e)); err != nil {
@@ -209,6 +231,7 @@ func (s *service) DeleteRole(ctx context.Context, by auditlog.Actor, clientID uu
 //	@Summary		Daftar peran dan katalog izin
 //	@Description	Peran yang bisa dipasang pada pengguna rumah sakit ini: peran bawaan (dokter, admin) dan peran buatan RS,
 //	@Description	masing-masing dengan izinnya dan jumlah penggunanya. `permissions` adalah katalog izin untuk peran buatan.
+//	@Description	Superadmin yang bekerja di dalam RS juga menerima role-nya sendiri (`scope: platform`, terkunci) di urutan pertama.
 //	@Tags			roles
 //	@Produce		json
 //	@Security		BearerAuth
@@ -226,6 +249,22 @@ func (h *Handler) ListRoles(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
+	// Pengelola platform yang bekerja di dalam RS ikut melihat role-nya sendiri (terkunci), dengan izin efektifnya di RS
+	// ini, supaya jelas ia memakai role apa. Role itu tetap tidak bisa dipasang pada pengguna rumah sakit.
+	if p.ActingInHospital {
+		catalog, err := h.svc.RoleCatalog(c.Request.Context())
+		if err != nil {
+			response.Error(c, err)
+			return
+		}
+		for _, r := range catalog {
+			if r.Code == p.Role {
+				r.Permissions = append([]string{}, p.Permissions...)
+				roles = append([]Role{r}, roles...)
+				break
+			}
+		}
+	}
 	// Peran RS sendiri: butuh role:manage. Lewat pintu platform (:hid): pengelola platform boleh mengelola peran RS itu.
 	manage := p.Can(middleware.PermRoleManage)
 	if c.Param("hid") != "" {
@@ -237,8 +276,9 @@ func (h *Handler) ListRoles(c *gin.Context) {
 // CreateRole godoc
 //
 //	@Summary		Buat peran rumah sakit
-//	@Description	Peran baru dari izin ber-scope rumah sakit. Izin administratif (mis. user:manage, audit:read) hanya bisa
-//	@Description	diberikan oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.
+//	@Description	Role baru dengan kode (`name`, tidak bisa diubah) dan nama tampilan. Biasanya dibuat tanpa izin, lalu izinnya
+//	@Description	diatur lewat PUT /admin/roles/{code}. Izin administratif (mis. user:manage, audit:read) hanya bisa diberikan
+//	@Description	oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.
 //	@Tags			roles
 //	@Accept			json
 //	@Produce		json
@@ -247,7 +287,7 @@ func (h *Handler) ListRoles(c *gin.Context) {
 //	@Success		201		{object}	response.Envelope{data=Role}
 //	@Failure		400		{object}	response.Envelope{error=response.ErrorBody}
 //	@Failure		403		{object}	response.Envelope{error=response.ErrorBody}
-//	@Failure		409		{object}	response.Envelope{error=response.ErrorBody}	"ROLE_LABEL_TAKEN"
+//	@Failure		409		{object}	response.Envelope{error=response.ErrorBody}	"ROLE_NAME_TAKEN atau ROLE_LABEL_TAKEN"
 //	@Router			/api/v1/admin/roles [post]
 func (h *Handler) CreateRole(c *gin.Context) {
 	var req RoleRequest

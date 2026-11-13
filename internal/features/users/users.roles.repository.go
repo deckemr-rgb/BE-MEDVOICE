@@ -13,7 +13,7 @@ import (
 )
 
 // roleSelect: peran + izinnya + jumlah pengguna client $1 yang memakainya.
-const roleSelect = `SELECT r.code, r.label, r.scope, r.rank, r.description, r.is_system,
+const roleSelect = `SELECT r.code, r.name, r.label, r.scope, r.rank, r.description, r.is_system,
 	ARRAY(SELECT rp.permission_code FROM account.role_permission rp WHERE rp.role_code = r.code ORDER BY 1),
 	(SELECT count(*) FROM account.users u WHERE u.role = r.code AND u.client_id = $1)
 	FROM account.role r`
@@ -24,7 +24,7 @@ const roleVisible = ` WHERE ((r.is_system AND r.scope = (SELECT CASE WHEN is_pla
 
 func scanRole(row pgx.Row) (Role, error) {
 	var r Role
-	err := row.Scan(&r.Code, &r.Label, &r.Scope, &r.Rank, &r.Description, &r.IsSystem, &r.Permissions, &r.Users)
+	err := row.Scan(&r.Code, &r.Name, &r.Label, &r.Scope, &r.Rank, &r.Description, &r.IsSystem, &r.Permissions, &r.Users)
 	if r.Permissions == nil {
 		r.Permissions = []string{}
 	}
@@ -86,8 +86,11 @@ func (r *repository) HospitalPermissions(ctx context.Context) ([]Permission, err
 }
 
 func mapRoleErr(err error) error {
-	if database.UniqueViolationName(err) == "role_client_label_uq" {
+	switch database.UniqueViolationName(err) {
+	case "role_client_label_uq":
 		return ErrRoleLabelTaken
+	case "role_client_name_uq":
+		return ErrRoleNameTaken
 	}
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) {
@@ -102,6 +105,8 @@ func mapRoleErr(err error) error {
 		return ErrPermissionInvalid
 	case "role_label_check":
 		return ErrRoleLabelInvalid
+	case "role_name_check":
+		return ErrRoleNameInvalid
 	case "role_desc_check":
 		return ErrRoleDescInvalid
 	}
@@ -129,8 +134,8 @@ func setPermissions(ctx context.Context, tx pgx.Tx, code string, perms []string)
 
 func (r *repository) CreateRole(ctx context.Context, clientID uuid.UUID, role Role, record func(db database.DBTX) error) error {
 	return wrapRole("buat peran", database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO account.role (code, label, scope, description, client_id) VALUES ($1, $2, 'hospital', $3, $4)`,
-			role.Code, role.Label, role.Description, clientID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO account.role (code, name, label, scope, description, client_id) VALUES ($1, $2, $3, 'hospital', $4, $5)`,
+			role.Code, role.Name, role.Label, role.Description, clientID); err != nil {
 			return err
 		}
 		if err := setPermissions(ctx, tx, role.Code, role.Permissions); err != nil {

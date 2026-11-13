@@ -1312,6 +1312,8 @@ definitions:
   users.Role:
     properties:
       code:
+        description: 'Code: kunci internal peran (dipakai pada pengguna dan URL).
+          Peran bawaan: dokter/admin/superadmin.'
         type: string
       description:
         type: string
@@ -1320,6 +1322,11 @@ definitions:
           diubah atau dihapus.'
         type: boolean
       label:
+        type: string
+      name:
+        description: |-
+          Name: kode role yang dipilih pengelola (huruf kecil, mis. "perawat_igd"); unik di dalam rumah sakit dan tidak
+          bisa diubah setelah dibuat. Untuk peran bawaan sama dengan Code.
         type: string
       permissions:
         description: 'Permissions: izin yang dimiliki peran ini.'
@@ -1375,10 +1382,19 @@ definitions:
         maxLength: 300
         type: string
       label:
-        example: Perawat
+        description: 'Label: nama tampilan; kosong = memakai kode role.'
+        example: Perawat IGD
         maxLength: 60
         type: string
+      name:
+        description: 'Name: kode role (huruf kecil, angka, garis bawah; diawali huruf).
+          Tidak bisa diubah setelah dibuat.'
+        example: perawat_igd
+        maxLength: 40
+        type: string
       permissions:
+        description: Permissions opsional; kosong = role tanpa izin (diatur kemudian
+          lewat PUT).
         example:
         - queue:view
         - session:record
@@ -1386,8 +1402,7 @@ definitions:
           type: string
         type: array
     required:
-    - label
-    - permissions
+    - name
     type: object
   users.UpdateRequest:
     properties:
@@ -2095,6 +2110,7 @@ paths:
       description: |-
         Peran yang bisa dipasang pada pengguna rumah sakit ini: peran bawaan (dokter, admin) dan peran buatan RS,
         masing-masing dengan izinnya dan jumlah penggunanya. `permissions` adalah katalog izin untuk peran buatan.
+        Superadmin yang bekerja di dalam RS juga menerima role-nya sendiri (`scope: platform`, terkunci) di urutan pertama.
       produces:
       - application/json
       responses:
@@ -2125,8 +2141,9 @@ paths:
       consumes:
       - application/json
       description: |-
-        Peran baru dari izin ber-scope rumah sakit. Izin administratif (mis. user:manage, audit:read) hanya bisa
-        diberikan oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.
+        Role baru dengan kode (`name`, tidak bisa diubah) dan nama tampilan. Biasanya dibuat tanpa izin, lalu izinnya
+        diatur lewat PUT /admin/roles/{code}. Izin administratif (mis. user:manage, audit:read) hanya bisa diberikan
+        oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.
       parameters:
       - description: Peran
         in: body
@@ -2165,7 +2182,7 @@ paths:
                   $ref: '#/definitions/response.ErrorBody'
               type: object
         "409":
-          description: ROLE_LABEL_TAKEN
+          description: ROLE_NAME_TAKEN atau ROLE_LABEL_TAKEN
           schema:
             allOf:
             - $ref: '#/definitions/response.Envelope'

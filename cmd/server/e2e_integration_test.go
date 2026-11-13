@@ -806,21 +806,24 @@ func TestEndToEnd(t *testing.T) {
 		Code        string   `json:"code"`
 		Permissions []string `json:"permissions"`
 	}
-	c.ok("POST", "/api/v1/admin/roles", map[string]any{"label": "Perawat", "description": "merekam, tidak menyetujui",
+	c.ok("POST", "/api/v1/admin/roles", map[string]any{"name": "perawat", "label": "Perawat", "description": "merekam, tidak menyetujui",
 		"permissions": []string{"queue:view", "session:record", "session:read"}}, adm, 201, &perawatRole)
 	require.NotEmpty(t, perawatRole.Code)
-	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "perawat", "permissions": []string{"queue:view"}}, adm)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "perawat", "label": "Perawat Dua"}, adm)
 	assert.Equal(t, 409, code)
-	assert.Equal(t, "ROLE_LABEL_TAKEN", e.Error.Code)
-	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "Ngawur", "permissions": []string{"hospital:manage"}}, adm)
+	assert.Equal(t, "ROLE_NAME_TAKEN", e.Error.Code)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "Perawat IGD"}, adm)
+	assert.Equal(t, 400, code, "kode role harus huruf kecil tanpa spasi")
+	assert.Equal(t, "ROLE_NAME_INVALID", e.Error.Code)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "ngawur", "permissions": []string{"hospital:manage"}}, adm)
 	assert.Equal(t, 403, code, "izin platform: admin RS tidak memegangnya")
 	assert.Equal(t, "ROLE_ESCALATION", e.Error.Code)
-	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "Ngawur", "permissions": []string{"tidak:ada"}}, adm)
+	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "ngawur", "permissions": []string{"tidak:ada"}}, adm)
 	assert.Equal(t, 403, code, "izin tak dikenal diperlakukan sebagai izin administratif yang tidak dipegang")
 	code, e = c.do("PUT", "/api/v1/admin/roles/dokter", map[string]any{"label": "Dokter Baru"}, adm)
 	assert.Equal(t, 409, code)
 	assert.Equal(t, "ROLE_SYSTEM_LOCKED", e.Error.Code)
-	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "X", "permissions": []string{"queue:view"}}, dr)
+	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "xx", "permissions": []string{"queue:view"}}, dr)
 	assert.Equal(t, 403, code, "dokter tidak memegang role:manage")
 
 	// Pengguna dengan peran buatan: hanya izin peran itu yang berlaku.
@@ -864,7 +867,7 @@ func TestEndToEnd(t *testing.T) {
 	var hrRole struct {
 		Code string `json:"code"`
 	}
-	c.ok("POST", "/api/v1/admin/roles", map[string]any{"label": "Kepegawaian", "permissions": []string{"user:manage"}}, adm, 201, &hrRole)
+	c.ok("POST", "/api/v1/admin/roles", map[string]any{"name": "kepegawaian", "label": "Kepegawaian", "permissions": []string{"user:manage"}}, adm, 201, &hrRole)
 	var hrUser struct {
 		TemporaryPassword string `json:"temporary_password"`
 	}
@@ -879,7 +882,7 @@ func TestEndToEnd(t *testing.T) {
 	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Baru", "email": "baru@rs-uji.example", "simrs_user_id": "D-5", "role": "dokter"}, hr, 201, nil)
 	c.ok("GET", "/api/v1/admin/roles", nil, hr, 200, &roleList)
 	assert.False(t, roleList.CanManage, "boleh melihat daftar peran untuk memilih, tidak boleh mengubahnya")
-	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"label": "Y", "permissions": []string{"queue:view"}}, hr)
+	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "yy", "permissions": []string{"queue:view"}}, hr)
 	assert.Equal(t, 403, code)
 	code, _ = c.do("GET", "/api/v1/admin/audit", nil, hr)
 	assert.Equal(t, 403, code, "tanpa audit:read")
@@ -891,7 +894,8 @@ func TestEndToEnd(t *testing.T) {
 	var auditor struct {
 		Code string `json:"code"`
 	}
-	c.ok("POST", proles, map[string]any{"label": "Auditor", "permissions": []string{"audit:read"}}, sa, 201, &auditor)
+	c.ok("POST", proles, map[string]any{"name": "auditor"}, sa, 201, &auditor)
+	c.ok("PUT", proles+"/"+auditor.Code, map[string]any{"permissions": []string{"audit:read"}}, sa, 200, nil)
 	c.ok("PUT", proles+"/"+auditor.Code, map[string]any{"description": "hanya membaca log audit"}, sa, 200, nil)
 	c.ok("GET", "/api/v1/admin/roles", nil, adm, 200, &roleList)
 	assert.Len(t, roleList.Roles, 5, "admin RS melihat peran yang dibuat superadmin untuk RS-nya")

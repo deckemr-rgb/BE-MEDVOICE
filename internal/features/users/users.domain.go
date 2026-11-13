@@ -25,7 +25,11 @@ var (
 
 // Role adalah baris tabel account.role.
 type Role struct {
-	Code        string `json:"code"`
+	// Code: kunci internal peran (dipakai pada pengguna dan URL). Peran bawaan: dokter/admin/superadmin.
+	Code string `json:"code"`
+	// Name: kode role yang dipilih pengelola (huruf kecil, mis. "perawat_igd"); unik di dalam rumah sakit dan tidak
+	// bisa diubah setelah dibuat. Untuk peran bawaan sama dengan Code.
+	Name        string `json:"name"`
 	Label       string `json:"label"`
 	Scope       string `json:"scope" enums:"hospital,platform"`
 	Rank        int    `json:"rank"`

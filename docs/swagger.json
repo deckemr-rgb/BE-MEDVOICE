@@ -682,7 +682,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Peran yang bisa dipasang pada pengguna rumah sakit ini: peran bawaan (dokter, admin) dan peran buatan RS,\nmasing-masing dengan izinnya dan jumlah penggunanya. `permissions` adalah katalog izin untuk peran buatan.",
+                "description": "Peran yang bisa dipasang pada pengguna rumah sakit ini: peran bawaan (dokter, admin) dan peran buatan RS,\nmasing-masing dengan izinnya dan jumlah penggunanya. `permissions` adalah katalog izin untuk peran buatan.\nSuperadmin yang bekerja di dalam RS juga menerima role-nya sendiri (`scope: platform`, terkunci) di urutan pertama.",
                 "produces": [
                     "application/json"
                 ],
@@ -735,7 +735,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Peran baru dari izin ber-scope rumah sakit. Izin administratif (mis. user:manage, audit:read) hanya bisa\ndiberikan oleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.",
+                "description": "Role baru dengan kode (`name`, tidak bisa diubah) dan nama tampilan. Biasanya dibuat tanpa izin, lalu izinnya\ndiatur lewat PUT /admin/roles/{code}. Izin administratif (mis. user:manage, audit:read) hanya bisa diberikan\noleh orang yang memegangnya sendiri (403 ROLE_ESCALATION); izin klinis bebas diberikan.",
                 "consumes": [
                     "application/json"
                 ],
@@ -813,7 +813,7 @@
                         }
                     },
                     "409": {
-                        "description": "ROLE_LABEL_TAKEN",
+                        "description": "ROLE_NAME_TAKEN atau ROLE_LABEL_TAKEN",
                         "schema": {
                             "allOf": [
                                 {
@@ -7500,6 +7500,7 @@
             "type": "object",
             "properties": {
                 "code": {
+                    "description": "Code: kunci internal peran (dipakai pada pengguna dan URL). Peran bawaan: dokter/admin/superadmin.",
                     "type": "string"
                 },
                 "description": {
@@ -7510,6 +7511,10 @@
                     "type": "boolean"
                 },
                 "label": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: kode role yang dipilih pengelola (huruf kecil, mis. \"perawat_igd\"); unik di dalam rumah sakit dan tidak\nbisa diubah setelah dibuat. Untuk peran bawaan sama dengan Code.",
                     "type": "string"
                 },
                 "permissions": {
@@ -7580,8 +7585,7 @@
         "users.RoleRequest": {
             "type": "object",
             "required": [
-                "label",
-                "permissions"
+                "name"
             ],
             "properties": {
                 "description": {
@@ -7589,11 +7593,19 @@
                     "maxLength": 300
                 },
                 "label": {
+                    "description": "Label: nama tampilan; kosong = memakai kode role.",
                     "type": "string",
                     "maxLength": 60,
-                    "example": "Perawat"
+                    "example": "Perawat IGD"
+                },
+                "name": {
+                    "description": "Name: kode role (huruf kecil, angka, garis bawah; diawali huruf). Tidak bisa diubah setelah dibuat.",
+                    "type": "string",
+                    "maxLength": 40,
+                    "example": "perawat_igd"
                 },
                 "permissions": {
+                    "description": "Permissions opsional; kosong = role tanpa izin (diatur kemudian lewat PUT).",
                     "type": "array",
                     "items": {
                         "type": "string"

@@ -34,6 +34,9 @@ func (f *fakeRepo) GetRole(ctx context.Context, clientID uuid.UUID, code string)
 
 func (f *fakeRepo) CreateRole(_ context.Context, clientID uuid.UUID, role Role, record func(db database.DBTX) error) error {
 	for _, r := range f.roles {
+		if r.client == clientID && r.Name == role.Name {
+			return ErrRoleNameTaken
+		}
 		if r.client == clientID && r.Label == role.Label {
 			return ErrRoleLabelTaken
 		}
@@ -77,15 +80,25 @@ func TestCustomRoleLifecycle(t *testing.T) {
 	by := admin(cid)
 	ctx := context.Background()
 
-	_, err := svc.CreateRole(ctx, by, cid, RoleRequest{Label: "  ", Permissions: []string{"queue:view"}})
-	assert.ErrorIs(t, err, ErrRoleLabelInvalid)
-	_, err = svc.CreateRole(ctx, by, cid, RoleRequest{Label: "Perawat", Permissions: nil})
-	assert.ErrorIs(t, err, ErrPermissionEmpty)
-	_, err = svc.CreateRole(ctx, by, cid, RoleRequest{Label: "Perawat", Permissions: []string{"queue:view", "hospital:manage"}})
+	for _, bad := range []string{"", "P", "Perawat IGD", "1perawat", "perawat-igd"} {
+		_, err := svc.CreateRole(ctx, by, cid, RoleRequest{Name: bad})
+		assert.ErrorIs(t, err, ErrRoleNameInvalid, "kode %q", bad)
+	}
+	_, err := svc.CreateRole(ctx, by, cid, RoleRequest{Name: "dokter", Label: "Dokter Tiruan"})
+	assert.ErrorIs(t, err, ErrRoleNameTaken, "kode peran bawaan tidak boleh dipakai ulang")
+	_, err = svc.CreateRole(ctx, by, cid, RoleRequest{Name: "perawat", Permissions: []string{"queue:view", "hospital:manage"}})
 	assert.ErrorIs(t, err, ErrPermissionInvalid, "izin platform tidak boleh masuk peran rumah sakit")
 
-	role, err := svc.CreateRole(ctx, by, cid, RoleRequest{Label: " Perawat ", Description: "merekam saja", Permissions: []string{"session:record", "QUEUE:VIEW", "queue:view"}})
+	// Seperti di SIMRS: role dibuat tanpa izin, nama tampilan kosong memakai kode role; izin diatur setelahnya.
+	kosong, err := svc.CreateRole(ctx, by, cid, RoleRequest{Name: "auditor"})
 	require.NoError(t, err)
+	assert.Equal(t, "auditor", kosong.Label)
+	assert.Empty(t, kosong.Permissions)
+	require.NoError(t, svc.DeleteRole(ctx, by, cid, kosong.Code))
+
+	role, err := svc.CreateRole(ctx, by, cid, RoleRequest{Name: " Perawat ", Label: " Perawat ", Description: "merekam saja", Permissions: []string{"session:record", "QUEUE:VIEW", "queue:view"}})
+	require.NoError(t, err)
+	assert.Equal(t, "perawat", role.Name, "kode dirapikan ke huruf kecil")
 	assert.Equal(t, "Perawat", role.Label)
 	assert.Regexp(t, `^r-[0-9a-f]{10}$`, role.Code, "kode acak, bukan dari nama")
 	assert.Equal(t, []string{"queue:view", "session:record"}, role.Permissions, "dinormalkan, tanpa duplikat, terurut")
@@ -93,15 +106,19 @@ func TestCustomRoleLifecycle(t *testing.T) {
 	assert.Equal(t, "admin.role_created", last.Action)
 	assert.Equal(t, cid, last.ClientID)
 
-	_, err = svc.CreateRole(ctx, by, cid, RoleRequest{Label: "Perawat", Permissions: []string{"queue:view"}})
+	_, err = svc.CreateRole(ctx, by, cid, RoleRequest{Name: "perawat", Label: "Perawat Lain"})
+	assert.ErrorIs(t, err, ErrRoleNameTaken)
+	_, err = svc.CreateRole(ctx, by, cid, RoleRequest{Name: "perawat_dua", Label: "Perawat"})
 	assert.ErrorIs(t, err, ErrRoleLabelTaken)
+	_, err = svc.CreateRole(ctx, by, other, RoleRequest{Name: "perawat", Label: "Perawat"})
+	require.NoError(t, err, "RS lain boleh memakai kode yang sama")
 
 	roles, perms, err := svc.ListRoles(ctx, cid)
 	require.NoError(t, err)
 	assert.Len(t, roles, 3, "dua peran bawaan + satu peran buatan")
 	assert.NotEmpty(t, perms)
 	roles, _, _ = svc.ListRoles(ctx, other)
-	assert.Len(t, roles, 2, "RS lain tidak melihat peran buatan RS ini")
+	assert.Len(t, roles, 3, "RS lain hanya melihat peran buatannya sendiri")
 
 	// Memasang peran pada pengguna: peran RS lain atau kode ngawur ditolak; kosong = peran bawaan terendah.
 	got, err := svc.RolePermissions(ctx, cid, role.Code)
@@ -113,6 +130,10 @@ func TestCustomRoleLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, got, "soap:approve", "kosong = dokter")
 
+	none := []string{}
+	cleared, err := svc.UpdateRole(ctx, by, cid, role.Code, RolePatch{Permissions: &none})
+	require.NoError(t, err, "semua izin boleh dicabut (role tanpa izin)")
+	assert.Empty(t, cleared.Permissions)
 	label := "Perawat Poli"
 	newPerms := []string{"queue:view", "session:read", "session:record"}
 	updated, err := svc.UpdateRole(ctx, by, cid, role.Code, RolePatch{Label: &label, Permissions: &newPerms})
