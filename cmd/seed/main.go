@@ -1,5 +1,6 @@
 // Command seed mengisi data CONTOH (fiktif) untuk pengembangan: beberapa rumah sakit, superadmin, admin, dokter, role
-// buatan rumah sakit (perawat, pendaftaran, admin IT, auditor, kepegawaian) beserta akunnya, unit, dan antrean hari ini. Semuanya ditulis ke database lewat service yang sama dengan API (tidak ada data di kode server).
+// buatan rumah sakit (perawat, pendaftaran, admin IT, auditor, kepegawaian) beserta akunnya, unit, antrean hari ini, dan
+// beberapa sesi konsultasi contoh (lihat sessions.go) supaya review/riwayat bisa dicoba tanpa ai-backend. Semuanya ditulis ke database lewat service yang sama dengan API (tidak ada data di kode server).
 // HANYA untuk dev/data simulasi. Nama, email (.example), dan NIP di bawah ini rekaan, bukan orang sungguhan.
 // Kata sandi di bawah ini terkenal (ada di repo): JANGAN dipakai di server sungguhan. Aman dijalankan berulang
 // (akun yang sudah ada dilewati; kata sandinya tidak diubah).
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"medvoice-server/internal/features/audit"
+	"medvoice-server/internal/features/consult"
 	"medvoice-server/internal/features/users"
 	"medvoice-server/internal/features/visits"
 	"medvoice-server/internal/pkg/auditlog"
@@ -153,6 +155,7 @@ func run() error {
 		return fmt.Errorf("TIMEZONE tidak valid: %w", err)
 	}
 	visitsSvc := visits.NewService(visits.NewRepository(pool, auditRepo), loc, 0)
+	consultRepo := consult.NewRepository(pool, auditRepo)
 
 	var platformID uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT id FROM tenant.client WHERE is_platform`).Scan(&platformID); err != nil {
@@ -192,6 +195,9 @@ func run() error {
 			}
 		}
 		if err := seedQueue(ctx, visitsSvc, cid, h, time.Now().In(loc)); err != nil {
+			return err
+		}
+		if err := seedSessions(ctx, pool, consultRepo, cid, h, time.Now().In(loc)); err != nil {
 			return err
 		}
 	}

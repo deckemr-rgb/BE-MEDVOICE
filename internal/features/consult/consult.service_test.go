@@ -252,3 +252,16 @@ func TestToAnalysisMapsIndexes(t *testing.T) {
 	assert.Equal(t, 0, a.Codes[0].ItemIndex)
 	assert.Equal(t, []int{0}, a.SOAP[0].EvidenceItemIndexes)
 }
+
+func TestKnownCodeSkipsTerminologyLookup(t *testing.T) {
+	sug := CodeSuggestion{System: "ICD10", SuggestedCode: "K30", SuggestedDisplay: "Functional dyspepsia",
+		Candidates: []Candidate{{Code: "K30", Display: "Functional dyspepsia"}, {Code: "K29.7", Display: "Gastritis, unspecified"}}}
+	d, ok := knownCode(sug, "K30")
+	require.True(t, ok)
+	require.Equal(t, "Functional dyspepsia", d)
+	d, ok = knownCode(sug, "K29.7")
+	require.True(t, ok)
+	require.Equal(t, "Gastritis, unspecified", d)
+	_, ok = knownCode(sug, "J06.9") // di luar saran: tetap harus diperiksa ke terminologi
+	require.False(t, ok)
+}

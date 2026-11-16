@@ -510,14 +510,20 @@ func (s *service) SetCode(ctx context.Context, p middleware.Principal, id, sugge
 	code, display := "", ""
 	if req.Code != nil && strings.TrimSpace(*req.Code) != "" {
 		code = strings.TrimSpace(*req.Code)
-		ref, err := s.AI.CodeExists(ctx, sug.System, code)
-		if err != nil {
-			return CodeResponse{}, ErrAIUnavailable
+		// Kode yang sudah disarankan untuk butir ini (saran utama atau kandidatnya) berasal dari tabel terminologi saat
+		// analisis, jadi tidak perlu ditanyakan lagi ke ai-backend: dokter tetap bisa menerima saran walau AI sedang mati.
+		if d, ok := knownCode(sug, code); ok {
+			display = d
+		} else {
+			ref, err := s.AI.CodeExists(ctx, sug.System, code)
+			if err != nil {
+				return CodeResponse{}, ErrAIUnavailable
+			}
+			if ref == nil {
+				return CodeResponse{}, ErrCodeNotInTerminology
+			}
+			display = ref.Display
 		}
-		if ref == nil {
-			return CodeResponse{}, ErrCodeNotInTerminology
-		}
-		display = ref.Display
 	}
 	e := actorOf(p).Entry("code.set")
 	e.SessionID, e.Entity, e.EntityID = id, "code_suggestion", suggestionID.String()
@@ -878,4 +884,17 @@ func (s *service) Purge(ctx context.Context, clientID uuid.UUID) (int, error) {
 
 func (s *service) ApplyRetention(ctx context.Context, clientID uuid.UUID, days int) (int64, error) {
 	return s.Repo.ApplyRetention(ctx, clientID, days)
+}
+
+// knownCode: kode yang sudah tersimpan sebagai saran/kandidat butir ini, beserta nama tampilannya.
+func knownCode(sug CodeSuggestion, code string) (string, bool) {
+	if code == sug.SuggestedCode && sug.SuggestedDisplay != "" {
+		return sug.SuggestedDisplay, true
+	}
+	for _, c := range sug.Candidates {
+		if c.Code == code && c.Display != "" {
+			return c.Display, true
+		}
+	}
+	return "", false
 }

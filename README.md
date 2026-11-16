@@ -87,6 +87,15 @@ Role buatan di atas dibuat seeder di setiap rumah sakit contoh: `rs-saya`, `rs-m
 `rs-sehat-surabaya`, `rs-bunda-yogyakarta`, `rs-mitra-medan`, `klinik-pratama-makassar`. Selain `rs-saya`, tiap RS punya satu
 admin (`admin@<nama>.example`, mis. `admin@sehat-surabaya.example`), satu atau dua dokter, dan beberapa staf; kata sandinya
 sama per role. Daftar lengkap ada di `cmd/seed/main.go`.
+
+Seeder juga membuat **sesi konsultasi contoh** untuk tiga pasien pertama tiap dokter (terkirim, perlu review, disetujui),
+lengkap dengan transkrip, info klinis, draf SOAP, dan saran ICD-10, lewat repository yang sama dengan pipeline asli
+(`cmd/seed/sessions.go`). Dengan begitu antrean, review SOAP, riwayat, dan pengiriman bisa dicoba tanpa menyalakan ai-backend.
+
+**Tanpa ai-backend** server tetap bisa dipakai penuh selain fitur AI-nya: rekaman yang selesai gagal diproses dalam beberapa
+detik (job `stt` berkode `ai_connect`), sesi menjadi `failed`, dan dokter mengisi SOAP manual lalu menyetujui dan mengirim
+seperti biasa. Kode yang sudah disarankan (saran utama atau kandidatnya) tetap bisa diterima karena sudah tersimpan;
+yang butuh ai-backend hanya transkripsi, analisis otomatis, pratinjau langsung, dan pencarian kode di luar saran (503 `AI_UNAVAILABLE`).
 Mengulang dari nol (dev): hapus database lalu `make up` dan `docker compose --profile seed run --rm seed`.
 
 Tanpa seed: `go run ./cmd/admin create-superadmin "Nama" -email x@y.id` (kata sandi dari env `ADMIN_PASSWORD` atau
