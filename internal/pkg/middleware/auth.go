@@ -93,6 +93,10 @@ type Principal struct {
 	// TokenID (klaim jti) dan TokenExpiresAt: token yang dipakai request ini; dipakai logout untuk mencabutnya.
 	TokenID        uuid.UUID
 	TokenExpiresAt time.Time
+	// TokenAuthAt: kapan pengguna login dengan kata sandi (tetap sama walau token diperpanjang); TokenVersion: versi
+	// token akun pada token ini. Keduanya dipakai saat memperpanjang sesi.
+	TokenAuthAt  time.Time
+	TokenVersion int
 	// MustChangePassword: masih memakai kata sandi sementara; hanya profil, ganti kata sandi, dan logout yang boleh.
 	MustChangePassword bool
 	// Permissions: izin efektif request ini (dari peran pengguna, set tetap kunci API, atau irisan untuk token widget).

@@ -3,11 +3,13 @@ package users
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"medvoice-server/internal/pkg/auditlog"
 	"medvoice-server/internal/pkg/database"
 	"medvoice-server/internal/pkg/identity"
 )
@@ -182,4 +184,45 @@ func TestLastManagerRuleFollowsPermissionNotRoleName(t *testing.T) {
 	require.NoError(t, svc.Update(ctx, by, cid, tu.ID, UpdateRequest{Role: &adminRole}), "pindah ke peran lain yang juga mengelola pengguna: boleh")
 	require.NoError(t, svc.Update(ctx, by, cid, doc.ID, UpdateRequest{Role: &adminRole}))
 	require.NoError(t, svc.Update(ctx, by, cid, tu.ID, UpdateRequest{Active: &off}), "sudah ada pengelola lain")
+}
+
+func (f *fakeRepo) DeleteUnused(_ context.Context, clientID, id uuid.UUID, record func(db database.DBTX) error) error {
+	a, ok := f.accounts[id]
+	if !ok || a.ClientID != clientID || a.LastLoginAt != nil {
+		return ErrUserInUse
+	}
+	delete(f.accounts, id)
+	return record(nil)
+}
+
+func TestDeleteOnlyNeverUsedAccounts(t *testing.T) {
+	repo := newFakeRepo()
+	rec := &recorder{}
+	svc := NewService(repo, rec, limiter{true})
+	cid := uuid.New()
+	ctx := context.Background()
+	now := time.Now()
+	adminAcc := identity.Account{ID: uuid.New(), ClientID: cid, Username: "admin", Email: "admin@rs.id", Role: "admin", Active: true, DisplayName: "Admin", LastLoginAt: &now}
+	typo := identity.Account{ID: uuid.New(), ClientID: cid, Username: "salah", Email: "salah@rs.id", Role: "dokter", Active: true, DisplayName: "Salah Ketik"}
+	used := identity.Account{ID: uuid.New(), ClientID: cid, Username: "dok", Email: "dok@rs.id", Role: "dokter", Active: true, DisplayName: "Dok", LastLoginAt: &now}
+	repo.accounts[adminAcc.ID], repo.accounts[typo.ID], repo.accounts[used.ID] = adminAcc, typo, used
+	by := auditlog.Actor{Type: auditlog.ActorUser, ID: adminAcc.ID.String(), ClientID: cid}
+
+	assert.ErrorIs(t, svc.Delete(ctx, by, cid, adminAcc.ID), ErrCannotModifySelf)
+	assert.ErrorIs(t, svc.Delete(ctx, by, cid, used.ID), ErrUserInUse, "sudah pernah login: nonaktifkan saja")
+	assert.ErrorIs(t, svc.Delete(ctx, by, uuid.New(), typo.ID), identity.ErrUserNotFound, "akun RS lain tidak terlihat")
+
+	require.NoError(t, svc.Delete(ctx, by, cid, typo.ID))
+	_, ok := repo.accounts[typo.ID]
+	assert.False(t, ok)
+	last := rec.entries[len(rec.entries)-1]
+	assert.Equal(t, "admin.user_deleted", last.Action)
+	assert.Equal(t, typo.ID.String(), last.EntityID)
+	assert.Equal(t, map[string]any{"role": "dokter", "active": true}, last.Before, "audit hanya metadata")
+
+	// Admin pertama RS baru (belum pernah login) adalah pengelola terakhir: tidak boleh dihapus.
+	other := uuid.New()
+	first := identity.Account{ID: uuid.New(), ClientID: other, Username: "admin", Email: "admin@rs-baru.id", Role: "admin", Active: true, DisplayName: "Admin Baru"}
+	repo.accounts[first.ID] = first
+	assert.ErrorIs(t, svc.Delete(ctx, auditlog.Actor{Type: auditlog.ActorUser, ID: uuid.NewString(), ClientID: other}, other, first.ID), ErrLastAdmin)
 }

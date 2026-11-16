@@ -201,6 +201,15 @@ func (p *Pipeline) stageSTT(ctx context.Context, sessionID, clientID uuid.UUID) 
 		}
 	}
 	if sttErr != nil {
+		// Transkripsi gagal, tetapi audionya sudah dihapus di atas: penghapusan itu tetap harus tercatat (penanda di sesi
+		// dan log audit), sama seperti pada jalur yang berhasil.
+		if !kept && len(files) > 0 {
+			e := auditlog.System(clientID).Entry("audio.deleted")
+			e.After = map[string]any{"files": len(files), "reason": "stt_failed"}
+			if err := p.repo.MarkAudioDeleted(ctx, sessionID, e); err != nil {
+				p.log.Error("pipeline: catat penghapusan audio", "session_id", sessionID, "error", err)
+			}
+		}
 		return uuid.Nil, nil, sttErr
 	}
 	sort.SliceStable(merged, func(i, j int) bool {

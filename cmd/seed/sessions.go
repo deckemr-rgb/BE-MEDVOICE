@@ -227,7 +227,7 @@ func seedSession(ctx context.Context, repo consult.Repository, clientID, userID 
 	}
 
 	ok := 200
-	sub := actor.Entry("soap.submit")
+	sub := actor.Entry("simrs.submit")
 	sub.SessionID, sub.After = s.ID, map[string]any{"ok": true, "error_code": nil}
 	_, err = repo.RecordSubmission(ctx, consult.NewSubmission{ClientID: clientID, SessionID: s.ID, SOAPID: note.ID, Adapter: "internal", OK: true, ResponseCode: &ok}, sub)
 	return err

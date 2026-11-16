@@ -1,0 +1,13 @@
+# Akhir baris selalu LF di repo dan di folder kerja, juga di Windows (core.autocrlf): gofmt menganggap CRLF belum
+# terformat, dan skrip/SQL yang dijalankan di container Linux rusak bila ber-CRLF.
+* text=auto eol=lf
+*.go text eol=lf
+*.sql text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+Makefile text eol=lf
+Dockerfile text eol=lf
+*.png binary
+*.jpg binary

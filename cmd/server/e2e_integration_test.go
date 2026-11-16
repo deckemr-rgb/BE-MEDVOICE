@@ -819,7 +819,8 @@ func TestEndToEnd(t *testing.T) {
 	assert.Equal(t, 403, code, "izin platform: admin RS tidak memegangnya")
 	assert.Equal(t, "ROLE_ESCALATION", e.Error.Code)
 	code, e = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "ngawur", "permissions": []string{"tidak:ada"}}, adm)
-	assert.Equal(t, 403, code, "izin tak dikenal diperlakukan sebagai izin administratif yang tidak dipegang")
+	assert.Equal(t, 400, code, "izin tak dikenal adalah kesalahan input, bukan soal hak akses")
+	assert.Equal(t, "ROLE_PERMISSION_INVALID", e.Error.Code)
 	code, e = c.do("PUT", "/api/v1/admin/roles/dokter", map[string]any{"label": "Dokter Baru"}, adm)
 	assert.Equal(t, 409, code)
 	assert.Equal(t, "ROLE_SYSTEM_LOCKED", e.Error.Code)
@@ -880,6 +881,21 @@ func TestEndToEnd(t *testing.T) {
 	assert.Equal(t, 403, code)
 	assert.Equal(t, "ROLE_ESCALATION", e.Error.Code)
 	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Baru", "email": "baru@rs-uji.example", "simrs_user_id": "D-5", "role": "dokter"}, hr, 201, nil)
+
+	// Hapus akun: hanya yang salah dibuat dan belum pernah login; yang sudah dipakai dinonaktifkan saja.
+	var typo struct {
+		ID uuid.UUID `json:"id"`
+	}
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Salah Ketik", "email": "salah@rs-uji.example", "role": "dokter"}, adm, 201, &typo)
+	code, _ = c.do("DELETE", "/api/v1/admin/users/"+typo.ID.String(), nil, dr)
+	assert.Equal(t, 403, code, "dokter tidak memegang user:manage")
+	c.ok("DELETE", "/api/v1/admin/users/"+typo.ID.String(), nil, adm, 200, nil)
+	code, _ = c.do("GET", "/api/v1/admin/users/"+typo.ID.String(), nil, adm)
+	assert.Equal(t, 404, code, "akun benar-benar hilang")
+	c.ok("POST", "/api/v1/admin/users", map[string]any{"display_name": "dr. Benar", "email": "salah@rs-uji.example", "role": "dokter"}, adm, 201, nil)
+	code, e = c.do("DELETE", "/api/v1/admin/users/"+ners.ID.String(), nil, adm)
+	assert.Equal(t, 409, code, "sudah pernah login: tidak boleh dihapus")
+	assert.Equal(t, "USER_IN_USE", e.Error.Code)
 	c.ok("GET", "/api/v1/admin/roles", nil, hr, 200, &roleList)
 	assert.False(t, roleList.CanManage, "boleh melihat daftar peran untuk memilih, tidak boleh mengubahnya")
 	code, _ = c.do("POST", "/api/v1/admin/roles", map[string]any{"name": "yy", "permissions": []string{"queue:view"}}, hr)

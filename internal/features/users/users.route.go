@@ -28,6 +28,7 @@ func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	admin.POST("/password-reset-requests/:rid/reject", h.RejectResetRequest)
 	admin.GET("/:id", h.Get)
 	admin.PUT("/:id", h.Update)
+	admin.DELETE("/:id", h.Delete)
 	admin.POST("/:id/reset-password", h.ResetPassword)
 	admin.POST("/:id/unlock", h.Unlock)
 
@@ -48,6 +49,7 @@ func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	platform.POST("/password-reset-requests/:rid/reject", h.PlatformRejectResetRequest)
 	platform.GET("/:id", h.PlatformGet)
 	platform.PUT("/:id", h.PlatformUpdate)
+	platform.DELETE("/:id", h.PlatformDelete)
 	platform.POST("/:id/reset-password", h.PlatformResetPassword)
 	platform.POST("/:id/unlock", h.PlatformUnlock)
 

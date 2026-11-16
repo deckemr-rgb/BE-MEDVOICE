@@ -71,3 +71,21 @@ func TestSecretTooShort(t *testing.T) {
 	_, err := NewManager("pendek", "x")
 	assert.Error(t, err)
 }
+
+func TestAuthTimeSurvivesReissue(t *testing.T) {
+	m, _ := NewManager(secret, "x")
+	c := Claims{UserID: uuid.New(), ClientID: uuid.New()}
+	raw, _, err := m.Issue(c, time.Hour)
+	require.NoError(t, err)
+	first, err := m.Parse(raw)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now(), first.AuthAt, 5*time.Second, "tanpa AuthAt: waktu terbit dianggap waktu login")
+
+	login := time.Now().Add(-3 * time.Hour)
+	c.AuthAt = login
+	raw, _, err = m.Issue(c, time.Hour)
+	require.NoError(t, err)
+	again, err := m.Parse(raw)
+	require.NoError(t, err)
+	assert.Equal(t, login.Unix(), again.AuthAt.Unix(), "token perpanjangan membawa waktu login semula")
+}

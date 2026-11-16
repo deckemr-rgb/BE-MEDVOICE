@@ -97,11 +97,7 @@ func (s *service) Login(ctx context.Context, req LoginRequest, ip string) (Token
 	if err := s.Users.RecordLoginSuccess(ctx, acc.ID, now); err != nil {
 		return TokenResponse{}, err
 	}
-	ttl := s.Config.AccessTokenTTL
-	if client.SessionMinutes != nil { // masa sesi per RS (Pengaturan > Keamanan) atau bawaan server
-		ttl = time.Duration(*client.SessionMinutes) * time.Minute
-	}
-	signed, exp, err := s.Tokens.Issue(token.Claims{UserID: acc.ID, ClientID: acc.ClientID, Version: acc.TokenVersion}, ttl)
+	signed, exp, err := s.Tokens.Issue(token.Claims{UserID: acc.ID, ClientID: acc.ClientID, Version: acc.TokenVersion, AuthAt: now}, s.tokenTTL(client))
 	if err != nil {
 		return TokenResponse{}, err
 	}
@@ -111,6 +107,54 @@ func (s *service) Login(ctx context.Context, req LoginRequest, ip string) (Token
 	}
 	return TokenResponse{AccessToken: signed, TokenType: "Bearer", ExpiresIn: int(exp.Sub(now).Seconds()),
 		MustChangePassword: acc.MustChangePassword}, nil
+}
+
+// tokenTTL: masa berlaku satu token login: pengaturan RS (Pengaturan > Keamanan) atau bawaan server.
+func (s *service) tokenTTL(client identity.Client) time.Duration {
+	if client.SessionMinutes != nil {
+		return time.Duration(*client.SessionMinutes) * time.Minute
+	}
+	return s.Config.AccessTokenTTL
+}
+
+func (s *service) Refresh(ctx context.Context, p middleware.Principal) (TokenResponse, error) {
+	if !p.IsUser() || p.SessionScope != uuid.Nil { // kunci API dan token widget tidak diperpanjang
+		return TokenResponse{}, ErrUserLoginRequired
+	}
+	now := s.now()
+	// Batas umur sesi dihitung dari login dengan kata sandi, bukan dari perpanjangan terakhir.
+	deadline := p.TokenAuthAt.Add(s.Config.SessionMaxAge)
+	if s.Config.SessionMaxAge <= 0 || p.TokenAuthAt.IsZero() || !now.Before(deadline) {
+		return TokenResponse{}, ErrSessionExpired
+	}
+	// Masa berlaku mengikuti RS asal akun (bukan RS yang sedang dimasuki pengelola platform).
+	home := p.HomeClientID
+	if home == uuid.Nil {
+		home = p.ClientID
+	}
+	client, err := s.Clients.GetClient(ctx, home)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	ttl := s.tokenTTL(client)
+	if left := deadline.Sub(now); ttl > left {
+		ttl = left // token terakhir berakhir tepat di batas umur sesi
+	}
+	signed, exp, err := s.Tokens.Issue(token.Claims{UserID: p.UserID, ClientID: home, Version: p.TokenVersion, AuthAt: p.TokenAuthAt}, ttl)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	// Token lama dicabut supaya satu sesi hanya punya satu token hidup (dan logout benar-benar mengakhirinya).
+	if p.TokenID != uuid.Nil {
+		if err := s.Users.RevokeToken(ctx, p.UserID, p.TokenID, p.TokenExpiresAt); err != nil {
+			return TokenResponse{}, err
+		}
+	}
+	e := auditlog.Entry{ClientID: home, ActorType: auditlog.ActorUser, ActorID: p.UserID.String(), Action: "auth.token_refreshed", IP: p.IP}
+	if err := s.Audit.Record(ctx, nil, e); err != nil {
+		return TokenResponse{}, err
+	}
+	return TokenResponse{AccessToken: signed, TokenType: "Bearer", ExpiresIn: int(exp.Sub(now).Seconds()), MustChangePassword: p.MustChangePassword}, nil
 }
 
 func (s *service) Logout(ctx context.Context, p middleware.Principal) error {
@@ -197,6 +241,7 @@ func (s *service) Authenticate(ctx context.Context, cred middleware.Credentials)
 		}
 	}
 	p.TokenID, p.TokenExpiresAt = claims.ID, claims.ExpiresAt
+	p.TokenAuthAt, p.TokenVersion = claims.AuthAt, claims.Version
 	p.MustChangePassword = acc.MustChangePassword && !widget
 	return p, nil
 }

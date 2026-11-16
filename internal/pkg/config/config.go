@@ -45,6 +45,9 @@ type Auth struct {
 	JWTIssuer      string
 	AccessTokenTTL time.Duration // masa token login; dapat ditimpa per RS (session_minutes)
 	WidgetTokenTTL time.Duration // token widget yang hanya berlaku untuk satu sesi
+	// SessionMaxAge: umur maksimal satu sesi login sejak kata sandi dimasukkan. Token boleh diperpanjang
+	// (POST /auth/refresh) selama pengguna aktif, tetapi tidak melewati batas ini; setelah itu wajib login lagi.
+	SessionMaxAge time.Duration
 	// APIKeyPepper: rahasia HMAC untuk hash kunci API dan turunan rahasia webhook per RS.
 	APIKeyPepper    string
 	LoginRatePerMin int
@@ -97,6 +100,7 @@ func Load() (Config, error) {
 			JWTIssuer:       getenv("JWT_ISSUER", "medvoice-server"),
 			AccessTokenTTL:  getduration("ACCESS_TOKEN_TTL", 8*time.Hour),
 			WidgetTokenTTL:  getduration("WIDGET_TOKEN_TTL", time.Hour),
+			SessionMaxAge:   getduration("SESSION_MAX_AGE", 24*time.Hour),
 			APIKeyPepper:    os.Getenv("API_KEY_PEPPER"),
 			LoginRatePerMin: getint("LOGIN_RATE_PER_MIN", 10),
 			UserRatePerMin:  getint("USER_RATE_PER_MIN", 300),

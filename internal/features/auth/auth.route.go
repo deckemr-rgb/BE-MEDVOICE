@@ -11,4 +11,5 @@ import (
 func RegisterRoutes(public, authed *gin.RouterGroup, h *Handler) {
 	public.POST("/auth/login", h.Login)
 	authed.POST("/auth/logout", middleware.RequireUser(), h.Logout)
+	authed.POST("/auth/refresh", middleware.RequireUser(), h.Refresh)
 }

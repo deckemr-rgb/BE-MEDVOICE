@@ -47,6 +47,30 @@ func (h *Handler) Login(c *gin.Context) {
 	response.JSON(c, http.StatusOK, res)
 }
 
+// Refresh godoc
+//
+//	@Summary		Perpanjang sesi login
+//	@Description	Menukar token login yang MASIH berlaku dengan token baru bermasa berlaku penuh, lalu mencabut token lama.
+//	@Description	Dipanggil frontend di latar belakang selama pengguna aktif, supaya ia tidak terlempar keluar di tengah
+//	@Description	kerja. Sesi tetap berakhir setelah SESSION_MAX_AGE sejak kata sandi dimasukkan (401 AUTH_SESSION_EXPIRED),
+//	@Description	dan pengguna yang diam sampai tokennya kedaluwarsa harus login lagi. Token widget tidak bisa diperpanjang.
+//	@Tags			auth
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	response.Envelope{data=TokenResponse}
+//	@Failure		401	{object}	response.Envelope{error=response.ErrorBody}	"UNAUTHENTICATED atau AUTH_SESSION_EXPIRED"
+//	@Failure		403	{object}	response.Envelope{error=response.ErrorBody}
+//	@Router			/api/v1/auth/refresh [post]
+func (h *Handler) Refresh(c *gin.Context) {
+	p, _ := middleware.PrincipalFrom(c)
+	res, err := h.svc.Refresh(c.Request.Context(), p)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, res)
+}
+
 // Logout godoc
 //
 //	@Summary		Logout

@@ -1,0 +1,74 @@
+# CI backend MedVoice: sama dengan "definisi selesai" di CLAUDE.md, dijalankan otomatis pada setiap push dan pull request.
+#   gofmt -> go vet (unit + integration) -> test dengan -race terhadap PostgreSQL -> swagger tidak basi -> build -> image.
+# Versi swag mengikuti Makefile (make swag), supaya hasil di CI sama dengan di laptop.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: medvoice
+          POSTGRES_PASSWORD: medvoice-ci
+          POSTGRES_DB: medvoice_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U medvoice -d medvoice_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Database khusus CI: test me-reset skemanya, jadi tidak boleh diarahkan ke database lain.
+      TEST_DATABASE_URL: postgres://medvoice:medvoice-ci@localhost:5432/medvoice_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: |
+          out="$(gofmt -l cmd internal)"
+          if [ -n "$out" ]; then echo "Belum diformat (jalankan make fmt):"; echo "$out"; exit 1; fi
+
+      - name: go vet
+        run: |
+          go vet ./...
+          go vet -tags=integration ./...
+
+      - name: test (unit + integration, -race)
+        run: go test -race -count=1 -tags=integration ./...
+
+      - name: swagger tidak basi
+        run: |
+          make swag
+          if ! git diff --quiet -- docs; then
+            echo "docs/ tidak sama dengan anotasi kode: jalankan make swag lalu commit hasilnya."
+            git diff --stat -- docs
+            exit 1
+          fi
+
+      - name: build
+        run: CGO_ENABLED=0 go build -trimpath ./cmd/...
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build
+        run: docker build -t medvoice-server:ci .

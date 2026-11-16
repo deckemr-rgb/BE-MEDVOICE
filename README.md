@@ -109,6 +109,13 @@ Aturan sesi login:
 - **Ganti/reset kata sandi mematikan semua token login** pengguna itu (termasuk token yang dipakai saat mengganti):
   klien harus login ulang.
 - **`POST /auth/logout`** mencabut token yang dipakai request itu saja.
+- **Sesi bergulir (`POST /auth/refresh`)**: token login yang masih berlaku ditukar dengan token baru bermasa berlaku penuh,
+  dan token lama dicabut. Frontend memanggilnya di latar belakang setelah token melewati separuh masa berlakunya, selama
+  pengguna masih aktif. Pengguna yang diam sampai tokennya habis harus login lagi, dan sesi apa pun berakhir setelah
+  `SESSION_MAX_AGE` (bawaan 24 jam) sejak kata sandi dimasukkan (401 `AUTH_SESSION_EXPIRED`). Token widget tidak diperpanjang.
+- **`DELETE /admin/users/{id}`** hanya untuk akun yang salah dibuat dan belum pernah login. Akun yang sudah dipakai atau
+  punya riwayat kerja dijawab 409 `USER_IN_USE` (nonaktifkan saja); akun sendiri dan pengelola pengguna aktif terakhir
+  juga tidak bisa dihapus.
 - **Kunci akun**: gagal login `LOGIN_MAX_FAILURES` kali berturut-turut (bawaan 5) mengunci akun selama
   `LOGIN_LOCK_DURATION` (bawaan 15 menit) dengan 429 `AUTH_ACCOUNT_LOCKED`; admin membukanya lewat
   `POST /admin/users/{id}/unlock` (kata sandi tetap) atau reset kata sandi.
@@ -144,7 +151,26 @@ make fmt vet test        # format, analisis statis, unit test
 make test-integration    # + integration test (TEST_DATABASE_URL ke PostgreSQL kosong)
 make swag                # generate ulang docs/ setelah mengubah anotasi/DTO
 make migrate-down        # batalkan 1 migrasi terakhir
+make check               # semua pemeriksaan sebelum commit (format, vet, unit + integration test); sama dengan CI
+make fresh CONFIRM=ya    # DEV SAJA: kosongkan database, migrasi dari nol, isi data contoh
 ```
+
+**CI** (`.github/workflows/ci.yml`) menjalankan hal yang sama pada setiap push dan pull request: `gofmt`, `go vet`,
+test unit + integration dengan `-race` terhadap PostgreSQL, memastikan `docs/` tidak basi (`make swag`), build, dan build image.
+
+**Akhir baris**: `.gitattributes` memaksa LF di semua sistem. Pada clone lama di Windows yang sudah telanjur CRLF
+(`gofmt -l` menampilkan banyak berkas), jalankan sekali `git add --renormalize .` lalu `make fmt`.
+
+### Cadangan dan pemulihan database
+
+```
+make backup                                              # -> .local/backup/medvoice-<waktu>.dump (pg_dump -Fc)
+make restore FILE=.local/backup/<berkas>.dump CONFIRM=ya # menimpa isi database sekarang; aplikasi dihentikan sebentar
+```
+
+Keduanya berjalan di dalam container postgres (tidak perlu klien PostgreSQL di host). Folder `.local/` tidak ikut git.
+Berkas cadangan berisi **data pasien dan hash kata sandi**: simpan terenkripsi, batasi aksesnya, dan uji pemulihannya
+berkala. Di server sungguhan jadwalkan `make backup` (mis. cron harian) dan salin hasilnya ke tempat lain.
 
 Integration test (`-tags integration`) butuh `TEST_DATABASE_URL`; contoh:
 

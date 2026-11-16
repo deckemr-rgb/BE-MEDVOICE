@@ -73,6 +73,8 @@ type Repository interface {
 	RevokeToken(ctx context.Context, userID, jti uuid.UUID, expiresAt time.Time) error
 	// Unlock mengosongkan hitungan gagal login dan kunci akun pengguna RS ini.
 	Unlock(ctx context.Context, clientID, id uuid.UUID) error
+	// DeleteUnused menghapus akun yang belum pernah login (lihat users.delete.go); record = audit pada transaksi yang sama.
+	DeleteUnused(ctx context.Context, clientID, id uuid.UUID, record func(db database.DBTX) error) error
 	// Permintaan reset kata sandi (lihat users.reset.go).
 	CreateResetRequest(ctx context.Context, userID uuid.UUID, now, expiredBefore time.Time) (bool, error)
 	ListResetRequests(ctx context.Context, clientID uuid.UUID, status string) ([]ResetEntry, error)
@@ -112,6 +114,8 @@ type Service interface {
 	ResetPassword(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID, req ResetRequest) (ResetResponse, error)
 	Get(ctx context.Context, clientID, userID, me uuid.UUID) (UserResponse, error)
 	Unlock(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID) error
+	// Delete: hanya akun yang salah dibuat dan belum pernah dipakai; selain itu ErrUserInUse (nonaktifkan saja).
+	Delete(ctx context.Context, by auditlog.Actor, clientID, userID uuid.UUID) error
 	// Lupa kata sandi: diajukan tanpa login, diputuskan admin RS atau superadmin.
 	RequestPasswordReset(ctx context.Context, ip string, req PasswordResetRequest) error
 	ListResetRequests(ctx context.Context, clientID uuid.UUID, status string) (ResetRequestListResponse, error)

@@ -149,7 +149,7 @@ func setup(t *testing.T, allow bool) *fixture {
 	f := &fixture{users: &fakeUsers{accounts: []identity.Account{doctor}}, clients: &fakeClients{clients: map[uuid.UUID]identity.Client{client.ID: client}, keys: map[string]uuid.UUID{h: client.ID}},
 		audit: &recorder{}, tokens: tokens, keys: keys, doctor: doctor, client: client, rawKey: raw}
 	svc, err := NewService(Deps{Users: f.users, Clients: f.clients, Tokens: tokens, Keys: keys, Audit: f.audit, Limiter: limiter{allow},
-		Config: config.Auth{AccessTokenTTL: 8 * time.Hour, WidgetTokenTTL: time.Hour, LoginRatePerMin: 10, UserRatePerMin: 300,
+		Config: config.Auth{AccessTokenTTL: 8 * time.Hour, WidgetTokenTTL: time.Hour, SessionMaxAge: 2 * time.Hour, LoginRatePerMin: 10, UserRatePerMin: 300,
 			LoginMaxFailures: 3, LoginLockDuration: 15 * time.Minute}})
 	require.NoError(t, err)
 	f.svc = svc
@@ -455,4 +455,60 @@ func TestPlatformManagerWorksInsideAHospital(t *testing.T) {
 	key, err := f.svc.Authenticate(ctx, middleware.Credentials{APIKey: f.rawKey, Hospital: uuid.NewString()})
 	require.NoError(t, err)
 	assert.Equal(t, f.client.ID, key.ClientID)
+}
+
+// Sesi bergulir: token yang masih berlaku ditukar dengan token baru; token lama mati, waktu login tetap terbawa.
+func TestRefreshIssuesNewTokenAndRevokesOld(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	res, err := f.svc.Login(ctx, LoginRequest{Username: "budi@rs.example", Password: "rahasia-dokter"}, "10.0.0.1")
+	require.NoError(t, err)
+	old, err := f.tokens.Parse(res.AccessToken)
+	require.NoError(t, err)
+	p, err := f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken, IP: "10.0.0.1"})
+	require.NoError(t, err)
+
+	fresh, err := f.svc.Refresh(ctx, p)
+	require.NoError(t, err)
+	assert.Equal(t, 30*60, fresh.ExpiresIn, "masa berlaku penuh lagi (pengaturan RS)")
+	next, err := f.tokens.Parse(fresh.AccessToken)
+	require.NoError(t, err)
+	assert.NotEqual(t, old.ID, next.ID)
+	assert.Equal(t, old.AuthAt.Unix(), next.AuthAt.Unix(), "waktu login tidak ikut bergeser")
+	assert.Equal(t, f.doctor.ID, next.UserID)
+
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: res.AccessToken})
+	require.ErrorIs(t, err, ErrUnauthenticated, "token lama dicabut")
+	_, err = f.svc.Authenticate(ctx, middleware.Credentials{BearerToken: fresh.AccessToken})
+	require.NoError(t, err)
+	assert.Equal(t, "auth.token_refreshed", f.audit.entries[len(f.audit.entries)-1].Action)
+}
+
+// Batas umur sesi dihitung dari login: mendekati batas, token terakhir dipendekkan; melewati batas, wajib login lagi.
+func TestRefreshStopsAtSessionMaxAge(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	base := middleware.Principal{Kind: middleware.KindUser, UserID: f.doctor.ID, ClientID: f.client.ID, HomeClientID: f.client.ID, TokenID: uuid.New(),
+		TokenExpiresAt: time.Now().Add(10 * time.Minute)}
+
+	near := base
+	near.TokenAuthAt = time.Now().Add(-2*time.Hour + 5*time.Minute) // sisa 5 menit dari batas 2 jam
+	res, err := f.svc.Refresh(ctx, near)
+	require.NoError(t, err)
+	assert.InDelta(t, 5*60, res.ExpiresIn, 5, "tidak melewati batas umur sesi walau masa token RS 30 menit")
+
+	past := base
+	past.TokenAuthAt = time.Now().Add(-2*time.Hour - time.Minute)
+	_, err = f.svc.Refresh(ctx, past)
+	require.ErrorIs(t, err, ErrSessionExpired)
+}
+
+func TestRefreshRejectsWidgetTokenAndAPIKey(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	widget := middleware.Principal{Kind: middleware.KindUser, UserID: f.doctor.ID, ClientID: f.client.ID, SessionScope: uuid.New(), TokenAuthAt: time.Now()}
+	_, err := f.svc.Refresh(ctx, widget)
+	require.ErrorIs(t, err, ErrUserLoginRequired, "token widget hanya untuk satu sesi konsultasi dan tidak diperpanjang")
+	_, err = f.svc.Refresh(ctx, middleware.Principal{Kind: middleware.KindAPIKey, ClientID: f.client.ID})
+	require.ErrorIs(t, err, ErrUserLoginRequired)
 }

@@ -3,7 +3,11 @@
 // keduanya dicapai lewat interface kecil dengan tipe dari pkg/identity.
 //
 // Catatan: skema auth ini sengaja sederhana (satu token akses, masa berlaku per RS). Bila nanti diganti
-// (SSO SIMRS, refresh token), hanya paket ini dan pkg/token yang berubah.
+// (SSO SIMRS), hanya paket ini dan pkg/token yang berubah.
+//
+// Sesi bergulir: selama pengguna aktif, frontend menukar token yang masih berlaku dengan token baru
+// (POST /auth/refresh) sehingga ia tidak terlempar keluar di tengah kerja. Pengguna yang diam sampai tokennya habis
+// harus login lagi, dan sesi apa pun berakhir setelah SESSION_MAX_AGE sejak kata sandi dimasukkan.
 //
 // Token bisa mati sebelum kedaluwarsa lewat dua jalan: logout mencabut SATU token (jti dicatat), dan ganti/reset
 // kata sandi mematikan SEMUA token login pengguna (versi token akun naik). Akun dikunci sementara setelah gagal
@@ -63,6 +67,9 @@ type Limiter interface {
 
 type Service interface {
 	Login(ctx context.Context, req LoginRequest, ip string) (TokenResponse, error)
+	// Refresh menukar token login yang masih berlaku dengan token baru (masa berlaku penuh lagi) dan mencabut yang lama.
+	// Ditolak untuk token widget dan bila sesi sudah melewati SessionMaxAge sejak login.
+	Refresh(ctx context.Context, p middleware.Principal) (TokenResponse, error)
 	// Logout mencabut token yang dipakai request ini; token lain milik pengguna yang sama tetap berlaku.
 	Logout(ctx context.Context, p middleware.Principal) error
 	// Authenticate memenuhi middleware.Authenticator.
@@ -77,6 +84,7 @@ var (
 	ErrUnauthenticated    = apperror.Unauthorized("UNAUTHENTICATED", "kredensial tidak valid atau kedaluwarsa")
 	ErrAccountLocked      = apperror.TooManyRequests("AUTH_ACCOUNT_LOCKED", "akun terkunci sementara karena terlalu banyak percobaan masuk yang gagal; coba lagi nanti atau hubungi admin")
 	ErrUserLoginRequired  = apperror.Forbidden("USER_LOGIN_REQUIRED", "endpoint ini membutuhkan login pengguna")
+	ErrSessionExpired     = apperror.Unauthorized("AUTH_SESSION_EXPIRED", "sesi login sudah mencapai batas waktu; silakan masuk lagi")
 	// Konteks rumah sakit (header X-MedVoice-Hospital) hanya untuk pengelola platform.
 	ErrHospitalContextForbidden = apperror.Forbidden("HOSPITAL_CONTEXT_FORBIDDEN", "hanya pengelola platform yang dapat bekerja di rumah sakit lain")
 	ErrHospitalContextNotFound  = apperror.NotFound("HOSPITAL_NOT_FOUND", "rumah sakit tidak ditemukan")

@@ -342,6 +342,9 @@ type Repository interface {
 	SetJob(ctx context.Context, sessionID uuid.UUID, kind, status, errorCode string) error
 	ClientRetentionDays(ctx context.Context, clientID uuid.UUID) (*int, error)
 	SaveTranscript(ctx context.Context, t NewTranscript, e auditlog.Entry) (uuid.UUID, error)
+	// MarkAudioDeleted mencatat bahwa audio sesi sudah dihapus padahal transkripnya tidak jadi tersimpan (transkripsi
+	// gagal): penanda di sesi dan entri audit ditulis dalam satu transaksi.
+	MarkAudioDeleted(ctx context.Context, sessionID uuid.UUID, e auditlog.Entry) error
 	// SaveAnalysis menyimpan ekstraksi, butir, sebutan terlewat, saran kode, dan draf SOAP (versi AI) dalam satu transaksi.
 	SaveAnalysis(ctx context.Context, a AnalysisResult, e auditlog.Entry) error
 

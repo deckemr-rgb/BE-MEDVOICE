@@ -25,12 +25,16 @@ type Claims struct {
 	// ID (klaim jti) dan ExpiresAt diisi Issue dan dibaca Parse; dipakai untuk mencabut satu token saat logout.
 	ID        uuid.UUID
 	ExpiresAt time.Time
+	// AuthAt (klaim auth_time): kapan pengguna benar-benar login dengan kata sandi. Token hasil perpanjangan membawa
+	// nilai yang sama, sehingga batas umur sesi dihitung dari login, bukan dari perpanjangan terakhir. Kosong = sekarang.
+	AuthAt time.Time
 }
 
 type jwtClaims struct {
 	ClientID  string `json:"cid"`
 	SessionID string `json:"sid,omitempty"`
 	Version   int    `json:"ver,omitempty"`
+	AuthTime  int64  `json:"auth_time,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -54,9 +58,14 @@ func (m *Manager) Issue(c Claims, ttl time.Duration) (string, time.Time, error) 
 	}
 	now := m.now()
 	exp := now.Add(ttl)
+	authAt := c.AuthAt
+	if authAt.IsZero() {
+		authAt = now
+	}
 	jc := jwtClaims{
 		ClientID: c.ClientID.String(),
 		Version:  c.Version,
+		AuthTime: authAt.Unix(),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.issuer,
 			Subject:   c.UserID.String(),
@@ -101,6 +110,12 @@ func (m *Manager) Parse(raw string) (Claims, error) {
 	out := Claims{UserID: uid, ClientID: cid, Version: jc.Version, ID: jti}
 	if jc.ExpiresAt != nil {
 		out.ExpiresAt = jc.ExpiresAt.Time
+	}
+	// Token lama tanpa auth_time: waktu terbitnya dianggap waktu login.
+	if jc.AuthTime > 0 {
+		out.AuthAt = time.Unix(jc.AuthTime, 0)
+	} else if jc.IssuedAt != nil {
+		out.AuthAt = jc.IssuedAt.Time
 	}
 	if jc.SessionID != "" {
 		if out.SessionID, err = uuid.Parse(jc.SessionID); err != nil {

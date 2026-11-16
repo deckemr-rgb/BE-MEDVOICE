@@ -538,6 +538,17 @@ func (r *repository) SaveTranscript(ctx context.Context, t NewTranscript, e audi
 	return id, wrap("simpan transkrip", err)
 }
 
+func (r *repository) MarkAudioDeleted(ctx context.Context, sessionID uuid.UUID, e auditlog.Entry) error {
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE consult.session SET audio_deleted_at = now() WHERE id = $1`, sessionID); err != nil {
+			return err
+		}
+		e.SessionID = sessionID
+		return r.audit.Record(ctx, tx, e)
+	})
+	return wrap("tandai audio dihapus", err)
+}
+
 func (r *repository) SaveAnalysis(ctx context.Context, a AnalysisResult, e auditlog.Entry) error {
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var eid uuid.UUID

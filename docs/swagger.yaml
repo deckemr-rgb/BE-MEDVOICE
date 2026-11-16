@@ -2609,6 +2609,54 @@ paths:
       tags:
       - users
   /api/v1/admin/users/{id}:
+    delete:
+      description: |-
+        Hanya untuk akun yang belum pernah login dan belum punya riwayat kerja (sesi, SOAP, kunjungan). Selain itu
+        409 USER_IN_USE: nonaktifkan akunnya. Tidak bisa menghapus akun sendiri (409 USER_CANNOT_MODIFY_SELF) atau
+        pengelola pengguna aktif terakhir (409 USER_LAST_ADMIN).
+      parameters:
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Hapus akun yang salah dibuat
+      tags:
+      - users
     get:
       parameters:
       - description: ID pengguna (UUID)
@@ -3229,6 +3277,48 @@ paths:
       summary: Ajukan reset kata sandi (lupa kata sandi)
       tags:
       - auth
+  /api/v1/auth/refresh:
+    post:
+      description: |-
+        Menukar token login yang MASIH berlaku dengan token baru bermasa berlaku penuh, lalu mencabut token lama.
+        Dipanggil frontend di latar belakang selama pengguna aktif, supaya ia tidak terlempar keluar di tengah
+        kerja. Sesi tetap berakhir setelah SESSION_MAX_AGE sejak kata sandi dimasukkan (401 AUTH_SESSION_EXPIRED),
+        dan pengguna yang diam sampai tokennya kedaluwarsa harus login lagi. Token widget tidak bisa diperpanjang.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/auth.TokenResponse'
+              type: object
+        "401":
+          description: UNAUTHENTICATED atau AUTH_SESSION_EXPIRED
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Perpanjang sesi login
+      tags:
+      - auth
   /api/v1/jobs/{id}:
     get:
       parameters:
@@ -3730,6 +3820,46 @@ paths:
       tags:
       - platform
   /api/v1/platform/hospitals/{hid}/users/{id}:
+    delete:
+      parameters:
+      - description: ID rumah sakit (UUID)
+        in: path
+        name: hid
+        required: true
+        type: string
+      - description: ID pengguna (UUID)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                data:
+                  additionalProperties:
+                    type: boolean
+                  type: object
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Envelope'
+            - properties:
+                error:
+                  $ref: '#/definitions/response.ErrorBody'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Hapus akun yang salah dibuat di sebuah RS
+      tags:
+      - platform
     get:
       parameters:
       - description: ID rumah sakit (UUID)

@@ -226,6 +226,18 @@ func (s *service) DeleteRole(ctx context.Context, by auditlog.Actor, clientID uu
 
 // ---- handler
 
+// unknownPermission: ada kode izin yang bukan izin MedVoice sama sekali. Itu salah ketik pada input (400), berbeda dari
+// izin sungguhan yang tidak boleh diberikan pemanggil (403 ROLE_ESCALATION).
+func unknownPermission(perms []string) bool {
+	for _, p := range perms {
+		p = strings.ToLower(norm(p))
+		if !slices.Contains(middleware.HospitalPermissions, p) && p != middleware.PermHospitalManage && p != middleware.PermSystemRead {
+			return true
+		}
+	}
+	return false
+}
+
 // ListRoles godoc
 //
 //	@Summary		Daftar peran dan katalog izin
@@ -299,6 +311,10 @@ func (h *Handler) CreateRole(c *gin.Context) {
 		return
 	}
 	p, _ := middleware.PrincipalFrom(c)
+	if unknownPermission(req.Permissions) {
+		response.Error(c, ErrPermissionInvalid)
+		return
+	}
 	if !p.CanGrant(req.Permissions) {
 		response.Error(c, ErrRoleEscalation)
 		return
@@ -339,6 +355,10 @@ func (h *Handler) UpdateRole(c *gin.Context) {
 		return
 	}
 	p, _ := middleware.PrincipalFrom(c)
+	if req.Permissions != nil && unknownPermission(*req.Permissions) {
+		response.Error(c, ErrPermissionInvalid)
+		return
+	}
 	if req.Permissions != nil && !p.CanGrant(*req.Permissions) {
 		response.Error(c, ErrRoleEscalation)
 		return
