@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -201,13 +202,13 @@ func (r *repository) LatestTranscript(ctx context.Context, sessionID uuid.UUID) 
 }
 
 func (r *repository) Segments(ctx context.Context, transcriptID uuid.UUID) ([]Segment, error) {
-	rows, err := r.pool.Query(ctx, `SELECT idx, start_ms, end_ms, speaker, text FROM consult.transcript_segment WHERE transcript_id = $1 ORDER BY idx`, transcriptID)
+	rows, err := r.pool.Query(ctx, `SELECT idx, start_ms, end_ms, speaker, text, COALESCE(raw_text, ''), COALESCE(audio_review,''), COALESCE(alternate_text,'') FROM consult.transcript_segment WHERE transcript_id = $1 ORDER BY idx`, transcriptID)
 	if err != nil {
 		return nil, wrap("segmen", err)
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Segment, error) {
 		var s Segment
-		return s, row.Scan(&s.Idx, &s.StartMs, &s.EndMs, &s.Speaker, &s.Text)
+		return s, row.Scan(&s.Idx, &s.StartMs, &s.EndMs, &s.Speaker, &s.Text, &s.RawText, &s.AudioReview, &s.AlternateText)
 	})
 	return out, wrap("scan segmen", err)
 }
@@ -313,12 +314,26 @@ func (r *repository) GetSuggestion(ctx context.Context, sessionID, id uuid.UUID)
 	return s, wrap("scan saran", err)
 }
 
+func lockEditable(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID) error {
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM consult.session WHERE id=$1 FOR UPDATE`, sessionID).Scan(&status); err != nil {
+		return err
+	}
+	if !slices.Contains(EditableStatuses, status) {
+		return ErrNotEditable
+	}
+	return nil
+}
+
 func (r *repository) SetFinalCode(ctx context.Context, id uuid.UUID, code, display string, userID uuid.UUID, e auditlog.Entry) error {
 	state := CodeStateChosen
 	if code == "" {
 		state = CodeStateEmpty
 	}
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockEditable(ctx, tx, e.SessionID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE consult.code_suggestion SET final_code = $2, final_display = $3, state = $4, decided_by = $5, decided_at = now() WHERE id = $1`,
 			id, nullStr(code), nullStr(display), state, userID); err != nil {
 			return err
@@ -378,6 +393,9 @@ func insertSentences(ctx context.Context, tx pgx.Tx, soapID uuid.UUID, sentences
 func (r *repository) SaveSOAP(ctx context.Context, clientID, sessionID, userID uuid.UUID, sentences []Sentence, e auditlog.Entry) (SOAPNote, error) {
 	var out *SOAPNote
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockEditable(ctx, tx, sessionID); err != nil {
+			return err
+		}
 		var id uuid.UUID
 		var ver int
 		if err := tx.QueryRow(ctx, `INSERT INTO consult.soap_note (client_id, session_id, version, source, created_by)
@@ -412,7 +430,15 @@ func (r *repository) SaveSOAP(ctx context.Context, clientID, sessionID, userID u
 
 func (r *repository) Approve(ctx context.Context, sessionID, soapID, userID uuid.UUID, e auditlog.Entry) error {
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE consult.soap_note SET approved_by = $2, approved_at = now() WHERE id = $1`, soapID, userID); err != nil {
+		if err := lockEditable(ctx, tx, sessionID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE consult.soap_note SET approved_by=$2, approved_at=now()
+           WHERE id=$1 AND id=(SELECT id FROM consult.soap_note WHERE session_id=$3 ORDER BY version DESC LIMIT 1)`, soapID, userID, sessionID)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotLatestVersion
+		}
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE consult.session SET status = 'approved' WHERE id = $1`, sessionID); err != nil {
@@ -519,10 +545,10 @@ func (r *repository) SaveTranscript(ctx context.Context, t NewTranscript, e audi
 			return err
 		}
 		if len(t.Segments) > 0 {
-			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"consult", "transcript_segment"}, []string{"transcript_id", "idx", "start_ms", "end_ms", "speaker", "text"},
+			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"consult", "transcript_segment"}, []string{"transcript_id", "idx", "start_ms", "end_ms", "speaker", "text", "raw_text", "audio_review", "alternate_text"},
 				pgx.CopyFromSlice(len(t.Segments), func(i int) ([]any, error) {
 					s := t.Segments[i]
-					return []any{id, s.Idx, s.StartMs, max(s.EndMs, s.StartMs), s.Speaker, s.Text}, nil
+					return []any{id, s.Idx, s.StartMs, max(s.EndMs, s.StartMs), s.Speaker, s.Text, nullStr(s.RawText), nullStr(s.AudioReview), nullStr(s.AlternateText)}, nil
 				})); err != nil {
 				return err
 			}

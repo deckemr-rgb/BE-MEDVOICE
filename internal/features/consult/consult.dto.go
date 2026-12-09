@@ -45,6 +45,7 @@ type ApproveRequest struct {
 }
 
 type CodeRequest struct {
+	Reason string `json:"reason,omitempty" binding:"omitempty,oneof=istilah status spesifisitas lainnya"`
 	// Code null/kosong = hapus pilihan kode.
 	Code *string `json:"code" binding:"omitempty,max=40"`
 }
@@ -83,11 +84,14 @@ type FinishResponse struct {
 }
 
 type SegmentResponse struct {
-	Idx     int    `json:"idx"`
-	StartMs int    `json:"start_ms"`
-	EndMs   int    `json:"end_ms"`
-	Speaker string `json:"speaker" enums:"dokter,pasien,tidak_diketahui"`
-	Text    string `json:"text"`
+	AudioReview   string `json:"audio_review,omitempty"`
+	AlternateText string `json:"alternate_text,omitempty"`
+	RawText       string `json:"raw_text,omitempty"`
+	Idx           int    `json:"idx"`
+	StartMs       int    `json:"start_ms"`
+	EndMs         int    `json:"end_ms"`
+	Speaker       string `json:"speaker" enums:"dokter,pasien,tidak_diketahui"`
+	Text          string `json:"text"`
 }
 
 type TranscriptResponse struct {
@@ -96,18 +100,19 @@ type TranscriptResponse struct {
 }
 
 type ItemResponse struct {
-	ID          uuid.UUID `json:"id"`
-	Field       string    `json:"field"`
-	Status      string    `json:"status"`
-	Teks        string    `json:"teks"`
-	Nama        string    `json:"nama,omitempty"`
-	Dosis       string    `json:"dosis,omitempty"`
-	Evidence    string    `json:"evidence"`
-	SegmentIdxs []int     `json:"segment_idxs"`
-	StartMs     int       `json:"start_ms"`
-	EndMs       int       `json:"end_ms"`
-	Verdict     string    `json:"verdict,omitempty" enums:"diterima,ditandai,ditolak"`
-	Reasons     []string  `json:"reasons"`
+	DiagnosisRole string    `json:"diagnosis_role,omitempty"`
+	ID            uuid.UUID `json:"id"`
+	Field         string    `json:"field"`
+	Status        string    `json:"status"`
+	Teks          string    `json:"teks"`
+	Nama          string    `json:"nama,omitempty"`
+	Dosis         string    `json:"dosis,omitempty"`
+	Evidence      string    `json:"evidence"`
+	SegmentIdxs   []int     `json:"segment_idxs"`
+	StartMs       int       `json:"start_ms"`
+	EndMs         int       `json:"end_ms"`
+	Verdict       string    `json:"verdict,omitempty" enums:"diterima,ditandai,ditolak"`
+	Reasons       []string  `json:"reasons"`
 }
 
 type MissedResponse struct {

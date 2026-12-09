@@ -26,10 +26,10 @@ var sectionTitle = map[string]string{"S": "Subjective", "O": "Objective", "A": "
 
 // Refs adalah referensi FHIR (mis. "Patient/<id>") yang wajib disediakan SIMRS.
 type Refs struct {
-	Patient      string
-	Encounter    string
-	Practitioner string
-	Organization string
+	Patient      string `json:"patient"`
+	Encounter    string `json:"encounter"`
+	Practitioner string `json:"practitioner"`
+	Organization string `json:"organization"`
 }
 
 func (r Refs) missing() []string {
@@ -43,6 +43,7 @@ func (r Refs) missing() []string {
 }
 
 var ErrRefsMissing = errors.New("fhir: referensi belum lengkap")
+var ErrFixtureCode = errors.New("fhir: kode fixture tidak dapat dikirim")
 
 func narrative(lines []string) map[string]any {
 	var b strings.Builder
@@ -67,6 +68,9 @@ func BuildBundle(soap SOAPPayload, refs Refs, when time.Time) (map[string]any, e
 	var entries []map[string]any
 	var condRefs []map[string]any
 	for _, c := range soap.Codes {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(c.Code)), "FAKE-") {
+			return nil, ErrFixtureCode
+		}
 		if c.System != "ICD10" || c.Code == "" {
 			continue
 		}

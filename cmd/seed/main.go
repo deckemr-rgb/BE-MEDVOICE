@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"time"
@@ -125,13 +126,15 @@ var hospitals = []hospital{
 }
 
 func main() {
-	if err := run(); err != nil {
+	demo := flag.Bool("demo", false, "isi fixture rumah sakit demo rs-saya")
+	flag.Parse()
+	if err := run(*demo); err != nil {
 		fmt.Fprintln(os.Stderr, "seed:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(demo bool) error {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		return errors.New("DATABASE_URL wajib diisi")
@@ -166,6 +169,9 @@ func run() error {
 		return err
 	}
 	for _, h := range hospitals {
+		if demo && h.name != "rs-saya" {
+			continue
+		}
 		var cid uuid.UUID
 		err := pool.QueryRow(ctx, `INSERT INTO tenant.client (name, allowed_origins) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
 			h.name, []string{"http://localhost:5173"}).Scan(&cid)
@@ -200,6 +206,15 @@ func run() error {
 		if err := seedSessions(ctx, pool, consultRepo, cid, h, time.Now().In(loc)); err != nil {
 			return err
 		}
+		if demo {
+			if err := seedDengueCodes(ctx, pool, consultRepo, cid); err != nil {
+				return err
+			}
+		}
+	}
+	if demo {
+		fmt.Println("Seed demo rs-saya selesai.")
+		return nil
 	}
 	fmt.Println("seed selesai. Login (email + kata sandi):")
 	fmt.Printf("  superadmin@medvoice.example / %s\n", passSuperadmin)

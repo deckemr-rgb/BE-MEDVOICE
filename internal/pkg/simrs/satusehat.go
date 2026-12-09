@@ -34,12 +34,18 @@ func NewSatuSehat(cfg SatuSehatConfig) *SatuSehat {
 		cfg.Timeout = 30 * time.Second
 	}
 	return &SatuSehat{baseURL: strings.TrimRight(cfg.BaseURL, "/"), authURL: strings.TrimRight(cfg.AuthURL, "/"),
-		clientID: cfg.ClientID, clientSecret: cfg.ClientSecret, refs: cfg.Refs, http: &http.Client{Timeout: cfg.Timeout}}
+		clientID: cfg.ClientID, clientSecret: cfg.ClientSecret, refs: cfg.Refs, http: &http.Client{
+			Timeout:       cfg.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}}
 }
 
 func (*SatuSehat) Name() string { return "satusehat" }
 
 func (s *SatuSehat) VerifyPatientAccess(ctx context.Context, doctorSimrsID, noRawat string) (bool, error) {
+	if s.refs == nil {
+		return false, nil
+	}
 	r, err := s.refs(ctx, noRawat, doctorSimrsID)
 	if err != nil {
 		return false, err
@@ -65,13 +71,16 @@ func (s *SatuSehat) token(ctx context.Context) (string, error) {
 	var out struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.AccessToken == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil || out.AccessToken == "" {
 		return "", errors.New("auth_decode")
 	}
 	return out.AccessToken, nil
 }
 
 func (s *SatuSehat) SubmitSOAP(ctx context.Context, req SubmitRequest) (SubmitResult, error) {
+	if s.refs == nil {
+		return SubmitResult{ErrorCode: "refs_unavailable"}, nil
+	}
 	refs, err := s.refs(ctx, req.NoRawat, req.DoctorSimrsID)
 	if err != nil {
 		return SubmitResult{}, err
@@ -81,6 +90,9 @@ func (s *SatuSehat) SubmitSOAP(ctx context.Context, req SubmitRequest) (SubmitRe
 	}
 	bundle, err := BuildBundle(req.SOAP, *refs, time.Time{})
 	if err != nil {
+		if errors.Is(err, ErrFixtureCode) {
+			return SubmitResult{ErrorCode: "fixture_code_forbidden"}, nil
+		}
 		return SubmitResult{ErrorCode: "refs_missing"}, nil
 	}
 	tok, err := s.token(ctx)

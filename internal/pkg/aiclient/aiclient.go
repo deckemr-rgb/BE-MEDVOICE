@@ -49,11 +49,14 @@ const (
 const HeaderServiceKey = "X-AI-Service-Key"
 
 type Segment struct {
-	Idx     int    `json:"idx"`
-	StartMs int    `json:"start_ms"`
-	EndMs   int    `json:"end_ms"`
-	Speaker string `json:"speaker,omitempty"`
-	Text    string `json:"text"`
+	AudioReview   string `json:"audio_review,omitempty"`
+	AlternateText string `json:"alternate_text,omitempty"`
+	RawText       string `json:"raw_text,omitempty"`
+	Idx           int    `json:"idx"`
+	StartMs       int    `json:"start_ms"`
+	EndMs         int    `json:"end_ms"`
+	Speaker       string `json:"speaker,omitempty"`
+	Text          string `json:"text"`
 }
 
 type TranscribeResult struct {
@@ -118,15 +121,16 @@ type SOAPSentence struct {
 
 // AnalyzeResult adalah seluruh keluaran AI untuk satu transkrip. Manual = JSON LLM rusak total (dokter mengisi sendiri).
 type AnalyzeResult struct {
-	Model         string           `json:"model"`
-	PromptVersion string           `json:"prompt_version"`
-	Attempts      int              `json:"attempts"`
-	Manual        bool             `json:"manual"`
-	Dropped       int              `json:"dropped"`
-	LowQuality    bool             `json:"low_quality"`
-	Items         []Item           `json:"items"`
-	Missed        []Missed         `json:"missed"`
-	Codes         []CodeSuggestion `json:"codes"`
+	ExtractionError string           `json:"extraction_error"`
+	Model           string           `json:"model"`
+	PromptVersion   string           `json:"prompt_version"`
+	Attempts        int              `json:"attempts"`
+	Manual          bool             `json:"manual"`
+	Dropped         int              `json:"dropped"`
+	LowQuality      bool             `json:"low_quality"`
+	Items           []Item           `json:"items"`
+	Missed          []Missed         `json:"missed"`
+	Codes           []CodeSuggestion `json:"codes"`
 	// CodesError: pemetaan kode gagal (mis. terminology_not_loaded); SOAP tetap dibuat.
 	CodesError string         `json:"codes_error"`
 	SOAP       []SOAPSentence `json:"soap"`
@@ -139,6 +143,7 @@ type CodeRef struct {
 
 // Status adalah isi GET /health ai-backend untuk halaman sistem.
 type Status struct {
+	Knowledge   map[string]any `json:"knowledge,omitempty"`
 	Reachable   bool           `json:"reachable"`
 	STT         map[string]any `json:"stt,omitempty"`
 	LLM         map[string]any `json:"llm,omitempty"`
@@ -188,6 +193,34 @@ func (c *Client) do(ctx context.Context, req *http.Request, out any) error {
 	return nil
 }
 
+// Only replay inference requests: they compute a result without changing the session.
+// The original deadline bounds all attempts, including the wait for a local AI restart.
+func (c *Client) infer(ctx context.Context, req *http.Request, out any) error {
+	for attempt := 0; ; attempt++ {
+		err := c.do(ctx, req, out)
+		var failure *Error
+		if attempt >= 7 || ctx.Err() != nil || !errors.As(err, &failure) {
+			return err
+		}
+		switch failure.Code {
+		case "connect", "http_502", "http_503", "http_504":
+		default:
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second << min(attempt, 4)):
+		}
+		body, err := req.GetBody()
+		if err != nil {
+			return &Error{Code: "read_request"}
+		}
+		req = req.Clone(ctx)
+		req.Body = body
+	}
+}
+
 func (c *Client) postJSON(ctx context.Context, path string, body, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -198,7 +231,7 @@ func (c *Client) postJSON(ctx context.Context, path string, body, out any) error
 		return &Error{Code: "request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	return c.do(ctx, req, out)
+	return c.infer(ctx, req, out)
 }
 
 // Transcribe mengunggah satu berkas audio. Pratinjau (mode selain penuh) memakai batas waktu pendek.
@@ -235,7 +268,11 @@ func (c *Client) Transcribe(ctx context.Context, path string, mode Mode) (Transc
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	var out TranscribeResult
-	if err := c.do(ctx, req, &out); err != nil {
+	send := c.do
+	if mode == ModeFull {
+		send = c.infer
+	}
+	if err := send(ctx, req, &out); err != nil {
 		return TranscribeResult{}, err
 	}
 	return out, nil
@@ -264,6 +301,40 @@ func (c *Client) SearchCodes(ctx context.Context, system, q string, limit int) (
 		return nil, err
 	}
 	return out, nil
+}
+
+type GuidelineExcerpt struct {
+	Quote   string `json:"quote"`
+	Page    int    `json:"page"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Version string `json:"version"`
+}
+type CodeReference struct {
+	Title      string             `json:"title"`
+	Notation   string             `json:"notation"`
+	Chapter    string             `json:"chapter"`
+	URL        string             `json:"url"`
+	VerifiedAt string             `json:"verified_at"`
+	Guidelines []GuidelineExcerpt `json:"guidelines"`
+}
+
+func (c *Client) Reference(ctx context.Context, system, code string) (*CodeReference, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("/terminology/"+url.PathEscape(system)+"/reference/"+url.PathEscape(code)), nil)
+	if err != nil {
+		return nil, err
+	}
+	var result CodeReference
+	if err = c.do(ctx, req, &result); err != nil {
+		var ae *Error
+		if errors.As(err, &ae) && ae.Code == "not_found" {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &result, nil
 }
 
 // CodeExists mengembalikan nil bila kode tidak ada di tabel resmi.

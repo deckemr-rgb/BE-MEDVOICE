@@ -58,6 +58,49 @@ var sampleCases = []sampleCase{
 // Tahap sesi contoh per dokter, urut menurut pasien pertamanya: sudah terkirim, menunggu review, sudah disetujui.
 var sessionStages = []string{consult.StatusSubmitted, consult.StatusReview, consult.StatusApproved}
 
+const demoICDVisit = "SIMULASI-ICD-DENGUE-2010"
+
+type sampleCode struct {
+	system, code, display, finding string
+}
+
+func seedDengueCodes(ctx context.Context, pool interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, repo consult.Repository, clientID uuid.UUID) error {
+	var userID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM account.users WHERE client_id = $1 AND email = 'budi@rs-saya.example'`,
+		clientID).Scan(&userID); err != nil {
+		return err
+	}
+	sessions, err := repo.LastSessionsByNoRawat(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if _, exists := sessions[demoICDVisit]; exists {
+		return nil
+	}
+	c := sampleCase{
+		keluhan: "Saya demam empat hari dan hari ini terasa sangat lemas.",
+		riwayat: "Ini percakapan fiktif untuk menguji tampilan kode.",
+		vital:   "Saturasi oksigen 94 persen.", fisik: "Pada simulasi, pemeriksaan juga mencatat cairan pleura dan asites.",
+		dx: "dengue shock syndrome", icd: "A91", icdDisplay: "Demam berdarah dengue",
+		obat: "cairan infus", dosis: "sesuai catatan simulasi",
+		edukasi: "Hasil ini bagian dari latihan MedVoice.", rencana: "Evaluasi ulang sesuai catatan simulasi.",
+	}
+	extras := []sampleCode{
+		{"ICD10", "D69.6", "Trombositopenia tidak spesifik", "Trombositopenia tidak spesifik"},
+		{"ICD10", "E86", "Deplesi volume", "Deplesi volume"},
+		{"ICD10", "J90", "Efusi pleura yang tidak diklasifikasikan di tempat lain", "Efusi pleura"},
+		{"ICD10", "R18", "Asites", "Asites"},
+		{"ICD9CM", "38.93", "Kateterisasi vena yang tidak diklasifikasikan di tempat lain", "Pemasangan kateter vena perifer"},
+		{"ICD9CM", "89.65", "Pengukuran gas darah arteri sistemik", "Pengukuran gas darah arteri"},
+		{"ICD9CM", "93.96", "Pemberian oksigen lain", "Pemberian oksigen melalui kanula nasal"},
+		{"ICD9CM", "99.05", "Transfusi trombosit", "Transfusi trombosit"},
+		{"ICD9CM", "99.18", "Injeksi atau infus elektrolit", "Infus elektrolit"},
+	}
+	return seedSession(ctx, repo, clientID, userID, "dr. Budi Santoso", demoICDVisit, c, consult.StatusSubmitted, extras...)
+}
+
 func capFirst(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 // seedSessions membuat sesi contoh untuk beberapa pasien pertama tiap dokter. Aman diulang: no_rawat yang sudah punya
@@ -98,7 +141,7 @@ func seedSessions(ctx context.Context, pool interface {
 	return nil
 }
 
-func seedSession(ctx context.Context, repo consult.Repository, clientID, userID uuid.UUID, doctor, noRawat string, c sampleCase, stage string) error {
+func seedSession(ctx context.Context, repo consult.Repository, clientID, userID uuid.UUID, doctor, noRawat string, c sampleCase, stage string, extraCodes ...sampleCode) error {
 	actor := auditlog.Actor{Type: auditlog.ActorUser, ID: userID.String(), ClientID: clientID}
 	s := consult.Session{ClientID: clientID, UserID: userID, NoRawat: noRawat}
 	if err := repo.CreateSession(ctx, &s, consult.Consent{RecordedBy: doctor, Note: "data contoh"}, actor.Entry("session.create")); err != nil {
@@ -112,7 +155,11 @@ func seedSession(ctx context.Context, repo consult.Repository, clientID, userID 
 		return err
 	}
 
-	plan := fmt.Sprintf("Ini mengarah ke %s. Saya resepkan %s %s. %s %s", c.dx, c.obat, c.dosis, c.edukasi, c.rencana)
+	diagnosis := "Ini mengarah ke " + c.dx + "."
+	if len(extraCodes) > 0 {
+		diagnosis = "Diagnosis simulasi: " + c.dx + "."
+	}
+	plan := fmt.Sprintf("%s Saya resepkan %s %s. %s %s", diagnosis, c.obat, c.dosis, c.edukasi, c.rencana)
 	exam := "Saya periksa dulu ya. " + c.vital + " " + c.fisik
 	texts := []struct{ speaker, text string }{
 		{consult.SpeakerDoctor, "Selamat pagi, ada keluhan apa hari ini?"},
@@ -121,6 +168,13 @@ func seedSession(ctx context.Context, repo consult.Repository, clientID, userID 
 		{consult.SpeakerPatient, c.riwayat},
 		{consult.SpeakerDoctor, exam},
 		{consult.SpeakerDoctor, plan},
+	}
+	for _, entry := range extraCodes {
+		statement := "Diagnosis simulasi: " + entry.finding + "."
+		if entry.system == "ICD9CM" {
+			statement = "Tindakan yang sudah dilakukan dalam simulasi: " + entry.finding + "."
+		}
+		texts = append(texts, struct{ speaker, text string }{consult.SpeakerDoctor, statement})
 	}
 	segs := make([]consult.Segment, len(texts))
 	at := 0
@@ -153,7 +207,7 @@ func seedSession(ctx context.Context, repo consult.Repository, clientID, userID 
 		item("riwayat", pasien, strings.TrimSuffix(c.riwayat, "."), c.riwayat, 3),
 		item("tanda_vital", dokter, strings.TrimSuffix(c.vital, "."), c.vital, 4),
 		item("pemeriksaan_fisik", dokter, strings.TrimSuffix(c.fisik, "."), c.fisik, 4),
-		item("diagnosis", dokter, capFirst(c.dx), "Ini mengarah ke "+c.dx+".", 5),
+		item("diagnosis", dokter, capFirst(c.dx), diagnosis, 5),
 		item("obat", rencana, capFirst(c.obat)+" "+c.dosis, "Saya resepkan "+c.obat+" "+c.dosis+".", 5),
 		item("edukasi", rencana, strings.TrimSuffix(c.edukasi, "."), c.edukasi, 5),
 		item("rencana", rencana, strings.TrimSuffix(c.rencana, "."), c.rencana, 5),
@@ -163,8 +217,8 @@ func seedSession(ctx context.Context, repo consult.Repository, clientID, userID 
 		items[i].Seq = i
 	}
 	conf := 0.88
-	code := consult.NewSuggestion{ItemIndex: 4, System: "ICD10", SystemVersion: "2019", SuggestedCode: c.icd, SuggestedDisplay: c.icdDisplay, Confidence: &conf,
-		State: consult.CodeStateSuggested, Candidates: []consult.Candidate{{Code: c.icd, Display: c.icdDisplay, Sim: 0.88}, {Code: c.icdAlt, Display: c.altDsp, Sim: 0.71}}}
+	codesSeed := []consult.NewSuggestion{{ItemIndex: 4, System: "ICD10", SystemVersion: "2019", SuggestedCode: c.icd, SuggestedDisplay: c.icdDisplay, Confidence: &conf,
+		State: consult.CodeStateSuggested, Candidates: []consult.Candidate{{Code: c.icd, Display: c.icdDisplay, Sim: 0.88}, {Code: c.icdAlt, Display: c.altDsp, Sim: 0.71}}}}
 	soap := []consult.NewSentence{
 		{Section: "S", Idx: 0, Text: "Pasien mengeluh: " + c.keluhan, EvidenceItemIndexes: []int{0}},
 		{Section: "S", Idx: 1, Text: "Riwayat: " + c.riwayat, EvidenceItemIndexes: []int{1}},
@@ -175,9 +229,31 @@ func seedSession(ctx context.Context, repo consult.Repository, clientID, userID 
 		{Section: "P", Idx: 1, Text: c.edukasi, EvidenceItemIndexes: []int{6}},
 		{Section: "P", Idx: 2, Text: c.rencana, EvidenceItemIndexes: []int{7}},
 	}
+	if len(extraCodes) > 0 {
+		codesSeed[0].SystemVersion = "2010-demo-subset"
+		codesSeed[0].Confidence = nil
+		codesSeed[0].Candidates = codesSeed[0].Candidates[:1]
+	}
+	diagnoses, procedures := 1, 4
+	for i, entry := range extraCodes {
+		field, section, index := "diagnosis", "A", diagnoses
+		if entry.system == "ICD9CM" {
+			field, section, index = "tindakan", "P", procedures
+			procedures++
+		} else {
+			diagnoses++
+		}
+		n := len(items)
+		items = append(items, item(field, dokter, entry.finding, texts[6+i].text, 6+i))
+		items[n].Seq = n
+		codesSeed = append(codesSeed, consult.NewSuggestion{ItemIndex: n, System: entry.system, SystemVersion: "2010-demo-subset",
+			SuggestedCode: entry.code, SuggestedDisplay: entry.display, State: consult.CodeStateSuggested,
+			Candidates: []consult.Candidate{{Code: entry.code, Display: entry.display, Sim: 1}}})
+		soap = append(soap, consult.NewSentence{Section: section, Idx: index, Text: texts[6+i].text, EvidenceItemIndexes: []int{n}})
+	}
 	ai := auditlog.Actor{Type: auditlog.ActorAI, ClientID: clientID}.Entry("soap.ai_generated")
 	if err := repo.SaveAnalysis(ctx, consult.AnalysisResult{ClientID: clientID, SessionID: s.ID, TranscriptID: tid, Model: "contoh-seed", PromptVersion: "seed",
-		ParseAttempts: 1, Items: items, Codes: []consult.NewSuggestion{code}, SOAP: soap}, ai); err != nil {
+		ParseAttempts: 1, Items: items, Codes: codesSeed, SOAP: soap}, ai); err != nil {
 		return err
 	}
 	for _, k := range consult.JobKinds {

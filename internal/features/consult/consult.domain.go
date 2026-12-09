@@ -107,11 +107,14 @@ type Job struct {
 }
 
 type Segment struct {
-	Idx     int
-	StartMs int
-	EndMs   int
-	Speaker string
-	Text    string
+	AudioReview   string
+	AlternateText string
+	RawText       string
+	Idx           int
+	StartMs       int
+	EndMs         int
+	Speaker       string
+	Text          string
 }
 
 type TranscriptInfo struct {
@@ -369,6 +372,7 @@ type AI interface {
 	Transcribe(ctx context.Context, path string, mode aiclient.Mode) (aiclient.TranscribeResult, error)
 	Analyze(ctx context.Context, req aiclient.AnalyzeRequest) (aiclient.AnalyzeResult, error)
 	CodeExists(ctx context.Context, system, code string) (*aiclient.CodeRef, error)
+	Reference(ctx context.Context, system, code string) (*aiclient.CodeReference, error)
 	SearchCodes(ctx context.Context, system, q string, limit int) ([]aiclient.CodeRef, error)
 	Warmup(ctx context.Context)
 	Unload(ctx context.Context)

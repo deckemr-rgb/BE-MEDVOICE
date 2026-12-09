@@ -60,6 +60,7 @@ type Service interface {
 	LiveChunk(ctx context.Context, p middleware.Principal, id uuid.UUID, chunk AudioPart, accurate, partial bool) (LiveResponse, error)
 	// AuthorizeLive memastikan sesi terlihat oleh principal dan masih merekam (untuk WebSocket pratinjau).
 	AuthorizeLive(ctx context.Context, p middleware.Principal, id uuid.UUID) error
+	Reference(ctx context.Context, system, code string) (*aiclient.CodeReference, error)
 	SearchCodes(ctx context.Context, system, q string, limit int) ([]aiclient.CodeRef, error)
 	Queue(ctx context.Context, p middleware.Principal) (QueueResponse, error)
 	ListSessions(ctx context.Context, p middleware.Principal, q, status string, limit, offset int) (SessionListResponse, error)
@@ -275,6 +276,30 @@ func toCodeResponses(codes []CodeSuggestion) []CodeResponse {
 	return out
 }
 
+// Hanya kelompokkan diagnosis yang dinyatakan eksplisit dalam satu klausa.
+func explicitDiagnosisRole(item Item) string {
+	if item.Field != "diagnosis" || item.Status != "dinyatakan_dokter" || item.Verdict != "diterima" {
+		return ""
+	}
+	term := strings.ToLower(strings.Trim(strings.TrimSpace(item.Teks), ".!"))
+	if term == "" {
+		return ""
+	}
+	quote := strings.ToLower(strings.TrimSpace(item.Evidence))
+	for _, role := range []string{"utama", "sekunder", "kerja", "banding", "komorbiditas"} {
+		label := "diagnosis " + role
+		if role == "komorbiditas" {
+			label = role
+		}
+		for _, sep := range []string{" adalah ", ": ", " "} {
+			if strings.TrimRight(quote, ".!") == label+sep+term {
+				return role
+			}
+		}
+	}
+	return ""
+}
+
 func (s *service) Review(ctx context.Context, p middleware.Principal, id uuid.UUID) (ReviewResponse, error) {
 	sess, err := s.Repo.GetSession(ctx, scopeOf(p), id)
 	if err != nil {
@@ -303,7 +328,7 @@ func (s *service) Review(ctx context.Context, p middleware.Principal, id uuid.UU
 				return ReviewResponse{}, err
 			}
 			for _, sg := range segs {
-				out.Transcript.Segments = append(out.Transcript.Segments, SegmentResponse{Idx: sg.Idx, StartMs: sg.StartMs, EndMs: sg.EndMs, Speaker: sg.Speaker, Text: sg.Text})
+				out.Transcript.Segments = append(out.Transcript.Segments, SegmentResponse{Idx: sg.Idx, StartMs: sg.StartMs, EndMs: sg.EndMs, Speaker: sg.Speaker, Text: sg.Text, RawText: sg.RawText, AudioReview: sg.AudioReview, AlternateText: sg.AlternateText})
 			}
 		}
 	}
@@ -321,7 +346,7 @@ func (s *service) Review(ctx context.Context, p middleware.Principal, id uuid.UU
 			if segs == nil {
 				segs = []int{}
 			}
-			out.Items = append(out.Items, ItemResponse{ID: it.ID, Field: it.Field, Status: it.Status, Teks: it.Teks, Nama: it.Nama, Dosis: it.Dosis, Evidence: it.Evidence,
+			out.Items = append(out.Items, ItemResponse{DiagnosisRole: explicitDiagnosisRole(it), ID: it.ID, Field: it.Field, Status: it.Status, Teks: it.Teks, Nama: it.Nama, Dosis: it.Dosis, Evidence: it.Evidence,
 				SegmentIdxs: segs, StartMs: it.StartMs, EndMs: it.EndMs, Verdict: it.Verdict, Reasons: it.Reasons})
 		}
 		missed, err := s.Repo.MissedItems(ctx, ex.ID)
@@ -528,6 +553,9 @@ func (s *service) SetCode(ctx context.Context, p middleware.Principal, id, sugge
 	e := actorOf(p).Entry("code.set")
 	e.SessionID, e.Entity, e.EntityID = id, "code_suggestion", suggestionID.String()
 	e.Before, e.After = map[string]any{"code": sug.FinalCode}, map[string]any{"code": code}
+	if req.Reason != "" {
+		e.After["reason"] = req.Reason
+	}
 	if err := s.Repo.SetFinalCode(ctx, suggestionID, code, display, p.UserID, e); err != nil {
 		return CodeResponse{}, err
 	}
@@ -727,6 +755,21 @@ func (s *service) AuthorizeLive(ctx context.Context, p middleware.Principal, id 
 		return ErrNotRecording
 	}
 	return nil
+}
+
+func (s *service) Reference(ctx context.Context, system, code string) (*aiclient.CodeReference, error) {
+	system = strings.ToUpper(system)
+	if (system != "ICD10" && system != "ICD9CM") || len(code) > 40 {
+		return nil, ErrTerminologyQuery
+	}
+	result, err := s.AI.Reference(ctx, system, code)
+	if err != nil {
+		return nil, ErrAIUnavailable
+	}
+	if result == nil {
+		return nil, ErrCodeNotInTerminology
+	}
+	return result, nil
 }
 
 func (s *service) SearchCodes(ctx context.Context, system, q string, limit int) ([]aiclient.CodeRef, error) {

@@ -427,6 +427,12 @@ func (h *Handler) LiveChunk(c *gin.Context) {
 	response.JSON(c, http.StatusOK, out)
 }
 
+func (h *Handler) Reference(c *gin.Context) {
+    result,err:=h.svc.Reference(c.Request.Context(),c.Param("system"),c.Param("code"))
+    if err!=nil { response.Error(c,err);return }
+    response.JSON(c,http.StatusOK,result)
+}
+
 // SearchCodes godoc
 //
 //	@Summary		Cari kode terminologi

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -65,6 +66,16 @@ func buildApp(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, ai *aicli
 	// Adapter bawaan "internal": antrean dan data pasien dari database (fitur visits). Adapter SIMRS lain ditambahkan di sini.
 	visitsRepo := visits.NewRepository(pool, auditRepo)
 	adapters := simrs.NewRegistry(visits.NewAdapter(visitsRepo, cfg.Location))
+	if cfg.SatuSehat.Enabled() {
+		refs, err := simrs.NewFileRefsResolver(cfg.SatuSehat.RefsPath)
+		if err != nil {
+			return nil, fmt.Errorf("konfigurasi referensi SATUSEHAT: %w", err)
+		}
+		adapters.Register(simrs.NewSatuSehat(simrs.SatuSehatConfig{
+			BaseURL: cfg.SatuSehat.BaseURL, AuthURL: cfg.SatuSehat.AuthURL,
+			ClientID: cfg.SatuSehat.ClientID, ClientSecret: cfg.SatuSehat.ClientSecret, Refs: refs,
+		}))
+	}
 
 	usersSvc := users.NewService(users.NewRepository(pool), auditRepo, limiter)
 	transcripts := &lazyTranscripts{}

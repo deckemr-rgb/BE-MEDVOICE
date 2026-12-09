@@ -30,6 +30,7 @@ func RegisterRoutes(authed *gin.RouterGroup, h *Handler) {
 	authed.POST("/sessions/:id/widget-token", middleware.RequireAPIKey(), h.WidgetToken)
 	authed.POST("/sessions/:id/warmup", record, h.Warmup)
 	authed.POST("/sessions/:id/live", user, record, h.LiveChunk)
+	authed.GET("/terminology/:system/reference/:code", read, h.Reference)
 	authed.GET("/terminology/:system/search", read, h.SearchCodes)
 	authed.GET("/queue", user, can(middleware.PermQueueView), h.Queue)
 

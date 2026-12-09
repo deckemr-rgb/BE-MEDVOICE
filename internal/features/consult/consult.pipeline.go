@@ -131,7 +131,11 @@ func (p *Pipeline) Run(ctx context.Context, sessionID, clientID uuid.UUID) {
 		return
 	}
 	if a.Manual {
-		p.setJob(ctx, sessionID, "extract", JobFailed, "llm_json_invalid")
+		reason := res.ExtractionError
+		if reason == "" {
+			reason = "llm_json_invalid"
+		}
+		p.setJob(ctx, sessionID, "extract", JobFailed, reason)
 		p.failFrom(ctx, sessionID, "validate", "skipped_extraction_manual")
 		p.finish(ctx, sessionID, clientID, StatusFailed)
 		return
@@ -160,6 +164,16 @@ func (p *Pipeline) stageSTT(ctx context.Context, sessionID, clientID uuid.UUID) 
 		}
 	}
 	sort.Strings(files)
+	if len(files) == 0 {
+		saved, err := p.repo.LatestTranscript(ctx, sessionID)
+		if err != nil {
+			return uuid.Nil, nil, err
+		}
+		if saved != nil && saved.PurgedAt == nil && !saved.IsEmpty {
+			segments, err := p.repo.Segments(ctx, saved.ID)
+			return saved.ID, segments, err
+		}
+	}
 	var merged []Segment
 	model, lang := "none", ""
 	var sttErr error
@@ -182,7 +196,7 @@ func (p *Pipeline) stageSTT(ctx context.Context, sessionID, clientID uuid.UUID) 
 		}
 		for _, sg := range res.Segments {
 			if strings.TrimSpace(sg.Text) != "" {
-				merged = append(merged, Segment{StartMs: sg.StartMs, EndMs: sg.EndMs, Speaker: speaker, Text: strings.TrimSpace(sg.Text)})
+				merged = append(merged, Segment{StartMs: sg.StartMs, EndMs: sg.EndMs, Speaker: speaker, Text: strings.TrimSpace(sg.Text), RawText: sg.RawText, AudioReview: sg.AudioReview, AlternateText: sg.AlternateText})
 			}
 		}
 	}
@@ -244,7 +258,7 @@ func (p *Pipeline) stageSTT(ctx context.Context, sessionID, clientID uuid.UUID) 
 func toAISegments(segs []Segment) []aiclient.Segment {
 	out := make([]aiclient.Segment, len(segs))
 	for i, s := range segs {
-		out[i] = aiclient.Segment{Idx: s.Idx, StartMs: s.StartMs, EndMs: s.EndMs, Speaker: s.Speaker, Text: s.Text}
+		out[i] = aiclient.Segment{Idx: s.Idx, StartMs: s.StartMs, EndMs: s.EndMs, Speaker: s.Speaker, Text: s.Text, AudioReview: s.AudioReview}
 	}
 	return out
 }

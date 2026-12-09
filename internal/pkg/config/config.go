@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -25,6 +26,7 @@ type Config struct {
 	Location  *time.Location
 	Audio     Audio
 	AI        AI
+	SatuSehat SatuSehat
 	Retention Retention
 	Worker    Worker
 	// UIDir: hasil build frontend untuk dilayani di /ui (kosong = tidak melayani UI).
@@ -81,6 +83,32 @@ type AI struct {
 
 type Retention struct {
 	TranscriptDays int
+}
+
+type SatuSehat struct {
+	BaseURL, AuthURL, ClientID, ClientSecret, RefsPath string
+}
+
+func (s SatuSehat) Enabled() bool { return s.RefsPath != "" }
+
+func (s SatuSehat) valid() bool {
+	if s == (SatuSehat{}) {
+		return true
+	}
+	if !s.Enabled() || s.ClientID == "" || s.ClientSecret == "" {
+		return false
+	}
+	for _, raw := range []string{s.BaseURL, s.AuthURL} {
+		endpoint, err := url.Parse(raw)
+		if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+			return false
+		}
+		if endpoint.Scheme != "https" && !(endpoint.Scheme == "http" &&
+			(endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback())) {
+			return false
+		}
+	}
+	return true
 }
 
 type Worker struct {
@@ -154,6 +182,16 @@ func Load() (Config, error) {
 	}
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("config: env wajib belum diisi: %v", missing)
+	}
+	cfg.SatuSehat = SatuSehat{
+		BaseURL:      strings.TrimSpace(os.Getenv("SATUSEHAT_BASE_URL")),
+		AuthURL:      strings.TrimSpace(os.Getenv("SATUSEHAT_AUTH_URL")),
+		ClientID:     strings.TrimSpace(os.Getenv("SATUSEHAT_CLIENT_ID")),
+		ClientSecret: os.Getenv("SATUSEHAT_CLIENT_SECRET"),
+		RefsPath:     strings.TrimSpace(os.Getenv("SATUSEHAT_REFS_FILE")),
+	}
+	if !cfg.SatuSehat.valid() {
+		return Config{}, fmt.Errorf("config: SATUSEHAT memerlukan semua pengaturan dan URL HTTPS atau loopback lokal")
 	}
 	if u, err := url.Parse(cfg.AI.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return Config{}, fmt.Errorf("config: AI_BACKEND_URL harus berupa URL http(s)")
